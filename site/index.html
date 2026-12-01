@@ -317,7 +317,7 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
  </div>
   <div class="wrap target"><label for="activeSel">Adding picks to</label><select id="activeSel"></select><button class="btn sm" id="newP">+ New parlay</button>
     <span class="qp"><span class="lbl">Quick pick</span><button class="btn sm primary" data-qp="5">Top 5 most likely</button><button class="btn sm primary" data-qp="10">Top 10 most likely</button>
-      <span class="oddsbox"><input type="text" class="oddsIn" id="qpOdds" data-qpodds="h" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegs" data-qpodds="h" min="2" max="15" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn sm primary" data-qpgo="h">Build to these odds</button></span><span class="pm qpmsg" role="status"></span></span></div>
+      <span class="oddsbox"><input type="text" class="oddsIn" id="qpOdds" data-qpodds="h" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegs" data-qpodds="h" min="2" max="25" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn sm primary" data-qpgo="h">Build to these odds</button></span><span class="pm qpmsg" role="status"></span></span></div>
   <div class="wrap dockw">
     <button class="docktog" id="dockTog" aria-haspopup="dialog"><span id="dockSum">No legs yet</span><span class="chev" aria-hidden="true">Builder &amp; quick pick ⤢</span></button>
   </div>
@@ -652,7 +652,7 @@ function builderView(){
   return`<div class="hero"><div><div class="big" id="mtitle">Parlay builder</div><div class="facts"><span>Picks you tap anywhere on the site land in the parlay marked <b>Adding here</b>.</span></div></div></div>
   <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks tonight's player props most likely to hit, using each player's last 15 games and what the books' prices say.</p></div>
     <div class="qprow"><button class="btn primary" data-qp="5">Top 5 most likely</button><button class="btn primary" data-qp="10">Top 10 most likely</button>
-    <span class="oddsbox"><input type="text" class="oddsIn" id="qpOddsM" data-qpodds="m" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegsM" data-qpodds="m" min="2" max="15" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn primary" data-qpgo="m">Build to these odds</button></span></div>
+    <span class="oddsbox"><input type="text" class="oddsIn" id="qpOddsM" data-qpodds="m" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegsM" data-qpodds="m" min="2" max="25" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn primary" data-qpgo="m">Build to these odds</button></span></div>
     <p class="pm" style="margin:0">Type the parlay odds you want (for example +500) and, if you like, how many legs. The site builds the most likely parlay that pays within 99 of your odds, so +401 to +599. Leave legs empty and it uses about one leg per +100, so +500 gets 5 legs. <span class="qpmsg" role="status"></span></p>
     <div class="qprow">
     <label class="pm" for="qpSrcM">Every leg bettable at</label><select id="qpSrcM" data-qpsrc>${[["fd","FanDuel"],["ks","Kalshi"],["pm","Polymarket"],["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${l}</option>`).join("")}</select></div></section>
@@ -663,14 +663,14 @@ function builderView(){
 
 /* ---------- quick pick: the N props most likely to hit ---------- */
 function qpCandidates(src,opt={}){
-  const maxDec=opt.maxDec||2.5,minMarket=opt.minMarket??0.5,cands=[];
+  const maxDec=opt.maxDec||2.5,minDec=opt.minDec||1.25,minMarket=opt.minMarket??0.5,cands=[];
   for(const m of D.markets){
     if(m.type!=="prop"||!m.pid)continue;
     if(src!=="any"&&m.prices[src]==null)continue;    // every leg must be bettable at the chosen source
     const p=D.players.find(x=>x.id===m.pid);if(!p||!p.log||p.log.length<8)continue;
     if(injOf(p.name))continue;                       // skip anyone on the injury report
     const srcs=Object.keys(m.prices);if(!srcs.length)continue;
-    const dec=amToDec(m.prices[src==="any"?best(m):src]);if(!dec||dec<1.25)continue; // nothing juicier than -400
+    const dec=amToDec(m.prices[src==="any"?best(m):src]);if(!dec||dec<minDec)continue; // normally nothing juicier than -400
     const h=hits(p,m.stat,m.line,15,m.side);if(h.n<8)continue;
     const model=(h.h+1)/(h.n+2);
     if(dec>maxDec)continue;                           // longshots aren't "likely" (also drops stale exchange quotes)
@@ -734,7 +734,7 @@ function pickExact(cands,n,lo,hi){
 function quickPickOdds(raw,rawLegs){
   const t=parseInt(String(raw||"").replace(/\s/g,""),10);
   if(isNaN(t)||Math.abs(t)<100){qpMsg("Type American odds like +500 or -150.");return}
-  const lo=amDecSafe(t-99),hi=amDecSafe(t+99),src=qpSrc,MAXLEGS=15,label=(t>0?"+":"")+t;
+  const lo=amDecSafe(t-99),hi=amDecSafe(t+99),src=qpSrc,MAXLEGS=25,label=(t>0?"+":"")+t;
   let n=parseInt(String(rawLegs||"").trim(),10);const typedLegs=!isNaN(n);
   if(typedLegs&&(n<2||n>MAXLEGS)){qpMsg(`Pick between 2 and ${MAXLEGS} legs.`);return}
   // no leg count typed: about one leg per +100 (+500 -> 5 legs), at least 2
@@ -742,7 +742,8 @@ function quickPickOdds(raw,rawLegs){
   const prod=l=>l.reduce((x,c)=>x*c.dec,1);
   const perLeg=Math.pow(Math.sqrt(lo*hi),1/n);
   // allow longer-priced legs when a few legs have to cover a big price
-  const cands=qpCandidates(src,{maxDec:Math.max(2.5,perLeg*1.6),minMarket:Math.min(0.5,0.8/perLeg)})
+  // many legs at a modest price need shorter legs (20 legs at +2000 is about -600 each)
+  const cands=qpCandidates(src,{maxDec:Math.max(2.5,perLeg*1.6),minDec:Math.min(1.25,Math.max(1.04,perLeg*0.9)),minMarket:Math.min(0.5,0.8/perLeg)})
     .map(c=>({...c,score:c.score-(c.m.stat==="tpm"?0.15:0)}))  // 3-pointers are streaky: push them back
     .sort((a,b)=>b.score-a.score);
   let legs=pickExact(cands,n,lo,hi),note="";
