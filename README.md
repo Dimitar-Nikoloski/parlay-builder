@@ -36,17 +36,9 @@ python scripts/build_odds.py site/data.json
 python -m http.server 8000 -d site
 ```
 
-## Publish it online (GitHub Pages)
+## Automatic updates
 
-1. In GitHub Desktop: **File → Add local repository**, pick this folder, and click **create a repository** when it says it isn't one yet. Commit the files.
-2. Click **Publish repository**. Untick **Keep this code private** (free GitHub Pages needs a public repo).
-3. On github.com, open the repo → **Settings → Pages**, and set **Source** to **GitHub Actions**.
-4. Go to the **Actions** tab → **Update odds and publish** → **Run workflow**.
-5. When it goes green (about a minute), the site is live at `https://<your-username>.github.io/<repo-name>/`.
-
-After that it updates by itself every 10 minutes from about 9am to 2am Eastern.
-
-### Notes
+The GitHub Actions workflow rebuilds the data and republishes the site every 10 minutes from about 9am to 2am Eastern.
 
 - GitHub can delay scheduled runs by several minutes when it's busy, and pauses schedules on repos with no activity for 60 days. Push any commit or press **Run workflow** to wake it up.
 - The FanDuel, Polymarket and Kalshi feeds are unofficial public endpoints. If one changes or blocks GitHub's servers, that source drops out and the rest keep working. Check the run log on the Actions tab to see which.
