@@ -1,4 +1,4 @@
-# Parlay Board
+# SWISH list
 
 NBA slate, odds comparison and parlay builder. Pulls tonight's games, stats, injuries and odds from:
 

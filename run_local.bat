@@ -1,7 +1,7 @@
 @echo off
 REM Pulls fresh odds every 5 minutes and serves the site at http://localhost:8000
 cd /d "%~dp0"
-start "Parlay Board server" python -m http.server 8000 -d site
+start "SWISH list server" python -m http.server 8000 -d site
 start "" http://localhost:8000
 :loop
 echo [%time%] Updating data...
