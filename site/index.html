@@ -264,6 +264,11 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
 .mini td:first-child,.mini th:first-child{text-align:left}
 .mini tr.click{cursor:pointer}.mini tr.click:hover td{background:var(--surface-2)}
 .mini tr.sel td{background:var(--warn-bg)}
+.chip.h2hbtn{margin-left:6px;border-style:dashed}
+.chip.h2hbtn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);border-style:solid}
+.chip.h2hbtn:disabled{opacity:.45;cursor:not-allowed}
+.charthd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px;margin:0 0 6px;font-size:13px}
+.charthd b{display:inline-flex;align-items:center;gap:4px}
 .h2h{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:10px 12px;margin:0 0 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .h2hhd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 12px}
 .h2hhd .lbl{display:inline-flex;align-items:center;gap:6px;color:var(--fg)}
@@ -763,7 +768,7 @@ function logo(abbr,sz=20){const t=D&&D.teams[abbr];return t&&t.logo?`<img class=
 function head(p,sz=32){return p&&p.img?`<img class="head" src="${esc(p.img)}" width="${sz}" height="${sz}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`:`<span class="head" style="width:${sz}px;height:${sz}px"></span>`}
 
 /* ---------- detail views (#game-ID / #player-ID) ---------- */
-let mStat="pts";const mLines={};
+let mStat="pts",mH2H=false;const mLines={};
 /* Lines worth checking for this player and stat: from about 40% of his average up to
    about 150% (or his best game), every .5, plus any line the books posted outside that. */
 function lineRange(p,s,extra){
@@ -819,18 +824,15 @@ function playerView(p){
     <div class="facts"><span>${logo(p.team,18)} <b>${esc(D.teams[p.team]?.name||p.team)}</b></span><span>${esc(p.pos||"")}</span>${p.age?`<span>Age <b>${p.age}</b></span>`:""}${p.debut?`<span>In NBA since <b>${p.debut}</b></span>`:""}
     ${o?`<span>Tonight <b>${esc(o.at)} ${logo(opp,16)} ${esc(opp)}</b> · ${fmtTime(o.g.date)} · ${esc(opp)} defense #${ot?.defRank??"–"} (allows ${f1(ot?.oppg)} PPG)</span>`:""}</div>
     ${inj?`<div class="warnbox" style="margin-top:8px">${injPill(inj)} ${esc(inj.detail||"")}</div>`:""}</div></div>
-  <section><h3>Hit rates</h3><div class="chips" style="margin:8px 0 10px">${STATS.map(([k,l])=>`<button class="chip" aria-pressed="${k===mStat}" data-mstat="${k}">${l}</button>`).join("")}</div>
-    <div class="h2h"><div class="h2hhd"><span class="lbl">H2H vs ${opp?logo(opp,16)+" "+esc(opp):"tonight's opponent"}</span>
-      ${h2h.length?`<span class="pm"><b class="num">${hr(h2h).t}</b> over ${line} · avg <b class="num">${f1(h2h.reduce((t,g)=>t+val(g,mStat),0)/h2h.length)}</b> ${SL[mStat]}</span>`:""}</div>
-      ${h2h.length?`<div class="h2hrow">${h2h.map(g=>{const v=val(g,mStat),ov=v>line;return`<div class="h2ht ${ov?"ov":""}" title="${esc(g.d)}"><span class="v">${v}</span><span class="pm">${esc(g.at)} ${esc(g.opp)} · ${esc(g.d.slice(5).replace("-","/")+"/"+g.d.slice(2,4))}</span><span class="pm"><b class="${g.res==="W"?"delta-up":"delta-dn"}">${esc(g.res||"")}</b> ${esc(g.score||"")} · ${g.min} min</span></div>`}).join("")}</div>`
-      :`<p class="pm" style="margin:4px 0 0">No games against ${esc(opp||"this team")} this season or last.</p>`}</div>
+  <section><h3>Hit rates</h3><div class="chips" style="margin:8px 0 10px">${STATS.map(([k,l])=>`<button class="chip" aria-pressed="${k===mStat}" data-mstat="${k}">${l}</button>`).join("")}<button class="chip h2hbtn" aria-pressed="${mH2H&&h2h.length>0}" data-mh2h ${h2h.length?"":"disabled title=\"No games against this team this season or last\""}>H2H${opp?" vs "+esc(opp):""}</button></div>
     <div class="altrow"><label class="lbl" for="mLineSel">Line</label>
       <select id="mLineSel" class="lineSel" data-mlinesel>${lineRange(p,mStat,alts).map(ln=>{const ov=priceAt(ln,"over"),h=hrAt(log.slice(0,10),ln);
         return`<option value="${ln}" ${ln===line?"selected":""}>Over ${ln}${ln===mainL&&bookLine(p,mStat)!=null?"  ★ main line":""}  ·  L10 ${h.t}${ov?`  ·  ${fmtAm(ov.m.prices[ov.b])} ${srcShort[ov.b]}`:""}</option>`}).join("")}</select>
       <button class="btn sm" data-mstep="-1" aria-label="Lower line">−</button><button class="btn sm" data-mstep="1" aria-label="Higher line">+</button></div>
     <p class="pm" style="margin:0 0 8px">Over ${line} ${SL[mStat]}${line===mainL&&bookLine(p,mStat)!=null?" (★ main line the books are offering)":posted.some(m=>m.line===line)?" (alt line)":bookLine(p,mStat)==null&&line===mainL?" (no posted line, half a point under his season average)":" (your line)"}</p>
     <div class="hits">${cards.map(([l,gs])=>{const h=hr(gs),a=avgOf(gs);return`<div class="hitc"><span class="lbl">${esc(l)}</span><span class="v ${h.r==null?"":h.r>=.7?"delta-up":h.r<.4?"delta-dn":""}">${h.t}</span><span class="pm">avg ${a?f1(gs.reduce((t,g)=>t+val(g,mStat),0)/gs.length):"–"}</span></div>`}).join("")}</div></section>
-  <section>${log.length?bigChart(log.slice(0,15),mStat,line):'<p class="pm">No game log this season.</p>'}</section>
+  <section>${mH2H&&h2h.length?`<div class="charthd"><span><b>H2H vs ${logo(opp,16)} ${esc(opp)}</b> · this season and last</span><span class="pm"><b class="num">${hr(h2h).t}</b> over ${line} · avg <b class="num">${f1(h2h.reduce((t,g)=>t+val(g,mStat),0)/h2h.length)}</b> ${SL[mStat]}</span></div>${bigChart(h2h.slice(0,15),mStat,line)}`
+    :log.length?`<div class="charthd"><span><b>Last ${Math.min(15,log.length)} games</b></span></div>${bigChart(log.slice(0,15),mStat,line)}`:'<p class="pm">No game log this season.</p>'}</section>
   ${log.length&&alts.length>1?`<section><h3>Alt lines · ${SL[mStat]}</h3><p class="pm" style="margin:4px 0 8px">How often he went over each line. Tap a row to chart it.</p>
     <div class="boxw"><table class="mini"><thead><tr><th>Over</th><th>L5</th><th>L10</th><th>L15</th><th>Season</th><th>vs ${esc(opp||"opp")}</th><th>Best over</th><th>Best under</th></tr></thead><tbody>
     ${alts.map(ln=>{const ov=priceAt(ln,"over"),un=priceAt(ln,"under");const cell=gs=>{const h=hrAt(gs,ln);return`<td><span class="hr ${hrCls(h.r)}">${h.t}</span></td>`};
@@ -932,6 +934,7 @@ document.addEventListener("click",e=>{
   if(t.id==="mclose"){closeModal();return}
   if(t.id==="mback"){history.back();return}
   if(t.dataset.mstat){mStat=t.dataset.mstat;renderRoute();return}
+  if(t.dataset.mh2h!==undefined){mH2H=!mH2H;renderRoute();return}
   if(t.dataset.mline){setMLine(+t.dataset.mline);return}
   if(t.dataset.mstep){const sel=$("#mLineSel");if(sel){const i=Math.min(sel.options.length-1,Math.max(0,sel.selectedIndex+ +t.dataset.mstep));setMLine(+sel.options[i].value)}return}
   if(t.id==="dockTog"){openRoute("parlay");return}
