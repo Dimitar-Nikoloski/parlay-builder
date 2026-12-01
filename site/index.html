@@ -76,6 +76,50 @@ nav .count{font-family:var(--mono);font-size:11px;margin-left:6px;opacity:.85}
 .dfoot b{color:var(--fg)}
 .dfoot .sp{flex:1}
 @media (max-width:560px){.qp{margin-left:0}.dleg{grid-template-columns:minmax(0,1fr) auto auto}.dleg .hrc{display:none}}
+/* Phones: only the masthead + tabs stay pinned; the parlay bar moves to the bottom of the screen;
+   quick pick lives in the builder (one tap away) instead of the header. */
+@media (max-width:700px){
+  header{display:contents}
+  .mast{position:sticky;top:env(safe-area-inset-top,0px);z-index:6}
+  .hd{gap:8px;padding-block:10px 0}
+  .brand .word{font-size:26px}.brand .shot{width:26px;height:30px}
+  .mast .meta{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100vw - 32px)}
+  nav{width:100%;margin-left:0;flex-wrap:nowrap;overflow-x:auto;gap:18px;scrollbar-width:none}
+  nav::-webkit-scrollbar{display:none}
+  nav button{white-space:nowrap;flex:none}
+  .target{background:var(--surface);border-bottom:1px solid var(--line);padding-block:8px}
+  .target{flex-wrap:nowrap}
+  .target select{flex:1;min-width:0;max-width:none}
+  .target #newP{white-space:nowrap}
+  .srcs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}
+  .srcs::-webkit-scrollbar{display:none}
+  .src{flex:none}
+  .qp{display:none}
+  .dockw{position:fixed;left:0;right:0;bottom:0;z-index:20;margin:0;max-width:none;background:var(--surface);border-top:1px solid var(--line);
+    padding:8px max(12px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));box-shadow:0 -6px 18px color-mix(in srgb,var(--fg) 10%,transparent)}
+  .docktog{padding:10px 12px}
+  #dockSum{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  body{padding-bottom:calc(68px + env(safe-area-inset-bottom,0px))}
+  .modal{z-index:30}
+  h2{font-size:22px}
+  .hero .big{font-size:30px}
+  .games{grid-template-columns:1fr}
+  /* parlay legs: stack each leg, then its prices as labelled chips (no sideways scrolling) */
+  .pcard .ptable{min-width:0;display:block}
+  .pcard .ptable thead{display:none}
+  .pcard .ptable tbody,.pcard .ptable tfoot{display:block}
+  .pcard .ptable tr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .pcard .ptable td{border:0;padding:0;text-align:left;white-space:nowrap}
+  .pcard .ptable td:first-child{flex:1 1 calc(100% - 60px);min-width:0;padding-left:0}
+  .pcard .ptable td[data-s]{display:flex;flex-direction:column;gap:1px}
+  .pcard .ptable td[data-s]::before{content:attr(data-s);font:500 10px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+  .pcard .ptable td.mhide{display:none}
+  .pcard .ptable td:last-child:empty{display:none}
+  .pcard .ptable tfoot tr{background:var(--surface-2)}
+  .pcard .ptable tfoot td:first-child{flex-basis:100%}
+  .phead{gap:8px}
+  .phead input{width:100%}
+}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 main{padding-block:20px 48px}
 h2{font-family:var(--display);font-weight:700;font-size:26px;letter-spacing:-.02em;margin:0 0 4px;text-wrap:balance}
@@ -214,6 +258,8 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
 .mini td:first-child,.mini th:first-child{text-align:left}
 .mini tr.click{cursor:pointer}.mini tr.click:hover td{background:var(--surface-2)}
 .mini tr.sel td{background:var(--warn-bg)}
+.chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
+.chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
 .lineSel{font:600 14px var(--mono);padding:8px 10px;min-width:0;max-width:100%;flex:0 1 360px;cursor:pointer}
 .altrow .btn.sm{width:34px;padding:6px 0;font-size:15px;line-height:1}
@@ -257,7 +303,7 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
     <span class="qp"><span class="lbl">Quick pick</span><button class="btn sm primary" data-qp="5">Top 5 most likely</button><button class="btn sm primary" data-qp="10">Top 10 most likely</button>
       <span class="oddsbox"><input type="text" class="oddsIn" id="qpOdds" data-qpodds="h" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegs" data-qpodds="h" min="2" max="15" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn sm primary" data-qpgo="h">Build to these odds</button></span><span class="pm qpmsg" role="status"></span></span></div>
   <div class="wrap dockw">
-    <button class="docktog" id="dockTog" aria-haspopup="dialog"><span id="dockSum">No legs yet</span><span class="chev" aria-hidden="true">Open builder ⤢</span></button>
+    <button class="docktog" id="dockTog" aria-haspopup="dialog"><span id="dockSum">No legs yet</span><span class="chev" aria-hidden="true">Builder &amp; quick pick ⤢</span></button>
   </div>
 </header>
 
@@ -558,11 +604,11 @@ function parlayCard(p,i,r,pref){
     const rows=r.legs.map((l,j)=>{const b=l.manual?null:best({prices:l.prices}),lp=l.pid&&D.players.find(x=>x.id===l.pid);
       return`<tr><td>${lp?`<button class="plink" data-player="${esc(lp.id)}">${head(lp,30)}<span><span class="t pn">${esc(l.label)}</span><br><span class="d">${esc(l.sub||"")}</span></span></button>`:`<div class="t">${esc(l.label)}</div><div class="d">${esc(l.sub||"")}</div>`}</td>
       <td>${l.prob!=null?`<span class="hr ${hrCls(l.prob)}" title="Chance to hit, from recent games">${Math.round(l.prob*100)}%</span>`:'<span class="na">–</span>'}</td>
-      ${SRC.map(s=>l.manual?`<td>${s==="dk"?`<input class="manual" type="text" id="${pref}man-${i}-${j}" data-man="${i}|${j}" value="${esc(l.odds||"")}" aria-label="Your odds">`:'<span class="na">–</span>'}</td>`
-        :`<td class="cell ${b===s&&Object.keys(l.prices).length>1?"best":""}">${l.prices[s]!=null?fmtAm(l.prices[s]):'<span class="na">–</span>'}</td>`).join("")}
+      ${SRC.map(s=>l.manual?`<td data-s="${s==="dk"?"Your odds":srcShort[s]}" class="${s==="dk"?"":"mhide"}">${s==="dk"?`<input class="manual" type="text" id="${pref}man-${i}-${j}" data-man="${i}|${j}" value="${esc(l.odds||"")}" aria-label="Your odds">`:'<span class="na">–</span>'}</td>`
+        :`<td data-s="${srcShort[s]}" class="cell ${b===s&&Object.keys(l.prices).length>1?"best":""} ${l.prices[s]==null?"mhide":""}">${l.prices[s]!=null?fmtAm(l.prices[s]):'<span class="na">–</span>'}</td>`).join("")}
       <td><button class="x" data-rm="${i}|${j}" aria-label="Remove leg">×</button></td></tr>`}).join("");
     const foot=`<tr><td>Parlay price<div class="d">$${r.stake} stake</div></td><td>${r.model!=null?`<span class="hr ${hrCls(r.model)}">${(r.model*100).toFixed(1)}%</span>`:""}</td>${SRC.map(s=>{const x=r.per[s];
-      return`<td>${x.dec?`<div class="tot ${r.bestS===s?"best":""}">${decToAm(x.dec)}</div><div class="pay">$${(r.stake*x.dec).toFixed(2)}</div>`:`<span class="pm">${x.miss} leg${x.miss===1?"":"s"} not offered</span>`}</td>`}).join("")}<td></td></tr>`;
+      return`<td data-s="${srcShort[s]}" class="${x.dec?"":"mhide"}">${x.dec?`<div class="tot ${r.bestS===s?"best":""}">${decToAm(x.dec)}</div><div class="pay">$${(r.stake*x.dec).toFixed(2)}</div>`:`<span class="pm">${x.miss} leg${x.miss===1?"":"s"} not offered</span>`}</td>`}).join("")}<td></td></tr>`;
     return`<div class="pcard ${i===active?"active":""}">${top}<div style="overflow-x:auto"><table class="ptable"><thead><tr><th>Leg</th><th>Hit chance</th>${SRC.map(s=>`<th>${esc(srcName(s))}</th>`).join("")}<th></th></tr></thead>
       <tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>
       <div class="pfoot"><span>Best price per leg, mixed across sources: <b class="num">${r.mix?decToAm(r.mix):"–"}</b></span>
@@ -594,7 +640,7 @@ function builderView(){
     <p class="pm" style="margin:0">Type the parlay odds you want (for example +500) and, if you like, how many legs. The site builds the most likely parlay that pays within 99 of your odds, so +401 to +599. Leave legs empty and it uses about one leg per +100, so +500 gets 5 legs. <span class="qpmsg" role="status"></span></p>
     <div class="qprow">
     <label class="pm" for="qpSrcM">Every leg bettable at</label><select id="qpSrcM" data-qpsrc>${[["fd","FanDuel"],["ks","Kalshi"],["pm","Polymarket"],["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${l}</option>`).join("")}</select></div></section>
-  <section><div class="controls" style="margin:0 0 10px"><div class="ctl"><span class="lbl">Your parlays</span><div class="chips">${parlays.map((p,i)=>`<button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button>`).join("")}<button class="chip" id="newP3">+ New parlay</button></div></div>
+  <section><div class="controls" style="margin:0 0 10px"><div class="ctl" style="min-width:0;flex:1 1 100%"><span class="lbl">Your parlays</span><div class="chips pchips">${parlays.map((p,i)=>`<button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button>`).join("")}<button class="chip" id="newP3">+ New parlay</button></div></div>
     <div class="ctl"><label class="lbl" for="stakeM">Stake ($)</label><input type="number" id="stakeM" data-stake min="0" step="1" value="${stakeAmt}" style="width:100px"></div></div>
     ${parlayCard(pl,active,r,"m-")}</section>`;
 }
@@ -823,7 +869,7 @@ function renderRoute(){
   if(kind==="parlay")html=builderView();
   const m=$("#modal");
   if(html==null){if(!m.hidden){m.hidden=true;document.body.style.overflow=""}return}
-  const wasHidden=m.hidden,keep=wasHidden?0:m.scrollTop;
+  const same=!m.hidden&&renderRoute.last===h,keep=same?m.scrollTop:0;renderRoute.last=h;  // new page starts at the top
   $("#mbody").innerHTML=html;m.hidden=false;document.body.style.overflow="hidden";m.scrollTop=keep;
   $("#mback").hidden=history.length<2;
 }
