@@ -477,8 +477,9 @@ function toggleKey(key,fallback){
 }
 function legInfo(l){
   const m=MK[l.key];
-  if(m)return{label:m.label,sub:m.sub,prices:m.prices,game:m.game,prob:modelProb(m),manual:false,pid:m.pid};
-  return{label:l.label,sub:l.sub,prices:{},game:l.game,prob:l.prob??null,manual:true,odds:l.odds};
+  const tip=gid=>{const g=D.games.find(x=>x.id===gid);return g?" · "+fmtTime(g.date):""};
+  if(m)return{label:m.label,sub:(m.sub||"")+tip(m.game),prices:m.prices,game:m.game,prob:modelProb(m),manual:false,pid:m.pid};
+  return{label:l.label,sub:(l.sub||"")+tip(l.game),prices:{},game:l.game,prob:l.prob??null,manual:true,odds:l.odds};
 }
 function priceBtn(m,s){const v=m?.prices[s];if(v==null)return`<span class="na">–</span>`;
   const b=best(m)===s&&Object.keys(m.prices).length>1;
