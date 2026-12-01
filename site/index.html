@@ -281,6 +281,11 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
 .hotc.tap:hover{border-color:var(--accent)}
 .btn.lotto{border:1px dashed var(--accent);color:var(--accent);background:transparent}
 .btn.lotto:hover{background:var(--accent);color:var(--accent-ink);border-style:solid}
+.ghtxt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ghname{color:var(--fg);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ghtime{font-size:12px}
+.ghbtn{white-space:nowrap;flex:none}
+.game.tap:hover{border-color:var(--accent)}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -520,7 +525,7 @@ function renderGames(){
     if(o.spreadHomeOpen&&o.spreadHome&&o.spreadHomeOpen!==o.spreadHome)mv.push(`${g.home.abbr} spread ${o.spreadHomeOpen} → ${o.spreadHome}`);
     if(o.totalOpen&&String(o.totalOpen).replace(/^[ou]/,"")!=String(o.total))mv.push(`Total ${String(o.totalOpen).replace(/^[ou]/,"")} → ${o.total}`);
     if(o.mlHomeOpen&&o.mlHomeOpen!==o.mlHome)mv.push(`${g.home.abbr} ML ${o.mlHomeOpen} → ${o.mlHome}`);
-    return`<article class="game"><div class="gh"><span>${esc(g.away.name)} at ${esc(g.home.name)} · <span class="num">${fmtTime(g.date)}</span></span><button class="btn sm" data-game="${esc(g.id)}">Players &amp; matchup →</button></div>
+    return`<article class="game tap" data-game="${esc(g.id)}"><div class="gh"><span class="ghtxt"><span class="ghname">${esc(g.away.name)} at ${esc(g.home.name)}</span><span class="num ghtime">${fmtTime(g.date)}</span></span><button class="btn sm ghbtn" data-game="${esc(g.id)}">Players &amp; matchup →</button></div>
       <div class="teams2">${side("away")}${side("home")}</div>
       <div style="overflow-x:auto"><table class="oddsT"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}</tr></thead>
       <tbody>${rows.filter(r=>r[1]).map(([l,m])=>`<tr><td>${esc(l)}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
