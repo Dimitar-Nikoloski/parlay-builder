@@ -49,6 +49,7 @@ nav .count{font-family:var(--mono);font-size:11px;margin-left:6px;opacity:.85}
 .oddsbox{display:inline-flex;gap:0;align-items:stretch}
 .oddsbox .oddsIn{width:76px;font:600 13px var(--mono);border-radius:8px 0 0 8px;border-right:0;padding:5px 8px;text-align:center}
 .oddsbox .btn{border-radius:0 8px 8px 0}
+.oddsbox .legsIn{width:60px;border-radius:0;border-left:1px dashed var(--line)}
 .qpmsg:empty{display:none}
 .target .qpmsg{color:var(--warn)}
 .docktog .chev{font-size:12px;color:var(--accent);white-space:nowrap}
@@ -234,7 +235,7 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
   </div>
   <div class="wrap target"><label for="activeSel">Adding picks to</label><select id="activeSel"></select><button class="btn sm" id="newP">+ New parlay</button>
     <span class="qp"><span>Quick pick:</span><button class="btn sm primary" data-qp="5">⚡ 5 most likely to hit</button><button class="btn sm primary" data-qp="10">⚡ 10 most likely to hit</button>
-      <span class="oddsbox"><input type="text" class="oddsIn" id="qpOdds" data-qpodds inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><button class="btn sm primary" data-qpgo="qpOdds">⚡ Most likely at these odds</button></span><span class="pm qpmsg" role="status"></span></span></div>
+      <span class="oddsbox"><input type="text" class="oddsIn" id="qpOdds" data-qpodds="h" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegs" data-qpodds="h" min="2" max="15" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn sm primary" data-qpgo="h">⚡ Most likely at these odds</button></span><span class="pm qpmsg" role="status"></span></span></div>
   <div class="wrap dockw">
     <button class="docktog" id="dockTog" aria-haspopup="dialog"><span id="dockSum">No legs yet</span><span class="chev" aria-hidden="true">Open builder ⤢</span></button>
   </div>
@@ -569,8 +570,8 @@ function builderView(){
   return`<div class="hero"><div><div class="big" id="mtitle">Parlay builder</div><div class="facts"><span>Picks you tap anywhere on the site land in the parlay marked <b>Adding here</b>.</span></div></div></div>
   <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks tonight's player props most likely to hit, using each player's last 15 games and what the books' prices say.</p></div>
     <div class="qprow"><button class="btn primary" data-qp="5">⚡ 5 most likely to hit</button><button class="btn primary" data-qp="10">⚡ 10 most likely to hit</button>
-    <span class="oddsbox"><input type="text" class="oddsIn" id="qpOddsM" data-qpodds inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><button class="btn primary" data-qpgo="qpOddsM">⚡ Most likely at these odds</button></span></div>
-    <p class="pm" style="margin:0">Type the parlay odds you want (for example +500) and the site builds the most likely parlay that pays within 99 of them, so +401 to +599. <span class="qpmsg" role="status"></span></p>
+    <span class="oddsbox"><input type="text" class="oddsIn" id="qpOddsM" data-qpodds="m" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegsM" data-qpodds="m" min="2" max="15" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn primary" data-qpgo="m">⚡ Most likely at these odds</button></span></div>
+    <p class="pm" style="margin:0">Type the parlay odds you want (for example +500) and, if you like, how many legs. The site builds the most likely parlay that pays within 99 of your odds, so +401 to +599. Leave legs empty and it uses about one leg per +100, so +500 gets 5 legs. <span class="qpmsg" role="status"></span></p>
     <div class="qprow">
     <label class="pm" for="qpSrcM">Every leg bettable at</label><select id="qpSrcM" data-qpsrc>${[["fd","FanDuel"],["ks","Kalshi"],["pm","Polymarket"],["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${l}</option>`).join("")}</select></div></section>
   <section><div class="controls" style="margin:0 0 10px"><div class="ctl"><span class="lbl">Your parlays</span><div class="chips">${parlays.map((p,i)=>`<button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button>`).join("")}<button class="chip" id="newP3">+ New parlay</button></div></div>
@@ -579,8 +580,8 @@ function builderView(){
 }
 
 /* ---------- quick pick: the N props most likely to hit ---------- */
-function qpCandidates(src){
-  const cands=[];
+function qpCandidates(src,opt={}){
+  const maxDec=opt.maxDec||2.5,minMarket=opt.minMarket??0.5,cands=[];
   for(const m of D.markets){
     if(m.type!=="prop"||!m.pid)continue;
     if(src!=="any"&&m.prices[src]==null)continue;    // every leg must be bettable at the chosen source
@@ -590,9 +591,9 @@ function qpCandidates(src){
     const dec=amToDec(m.prices[src==="any"?best(m):src]);if(!dec||dec<1.25)continue; // nothing juicier than -400
     const h=hits(p,m.stat,m.line,15,m.side);if(h.n<8)continue;
     const model=(h.h+1)/(h.n+2);
-    if(dec>2.5)continue;                              // longshots aren't "likely" (also drops stale exchange quotes)
+    if(dec>maxDec)continue;                           // longshots aren't "likely" (also drops stale exchange quotes)
     const market=srcs.reduce((t,s)=>t+1/amToDec(m.prices[s]),0)/srcs.length; // avg implied chance across sources
-    if(market<0.5)continue;
+    if(market<minMarket)continue;
     cands.push({m,p,dec,score:(model+market)/2+0.01*(srcs.length-1)});
   }
   return cands.sort((a,b)=>b.score-a.score);
@@ -622,21 +623,57 @@ function quickPick(n){
 /* American odds -> decimal, treating anything between -100 and +100 as even money */
 const amDecSafe=a=>a>=100?1+a/100:a<=-100?1+100/Math.abs(a):2;
 function qpMsg(t){document.querySelectorAll(".qpmsg").forEach(el=>el.textContent=t)}
-function quickPickOdds(raw){
+/* Exactly n legs whose combined price lands in [lo,hi]. Walks the most-likely list and takes each
+   leg only if the legs still to come can still bring the total into the window. */
+function pickExact(cands,n,lo,hi){
+  if(!cands.length)return null;
+  const mn=Math.log(Math.min(...cands.map(c=>c.dec))),mx=Math.log(Math.max(...cands.map(c=>c.dec)));
+  const L=Math.log(lo),H=Math.log(hi);
+  for(const cap of [2,3,99]){
+    const legs=[],players=new Set(),perGame={};let lp=0,ok=true;
+    for(let k=0;k<n&&ok;k++){
+      const r=n-k-1,ideal=(L+H)/2;let pick=null,pickScore=-1e9;
+      for(const c of cands){
+        if(players.has(c.p.id)||(perGame[c.m.game]||0)>=cap)continue;
+        const v=lp+Math.log(c.dec);
+        if(v+r*mn>H+1e-9||v+r*mx<L-1e-9)continue;   // remaining legs couldn't fix the total
+        if(r===0&&(v<L-1e-9||v>H+1e-9))continue;
+        // most likely first, nudged toward legs priced near an even share of the target
+        const s=c.score-0.15*Math.abs(Math.log(c.dec)-(ideal-lp)/(r+1));
+        if(s>pickScore){pick=c;pickScore=s}
+      }
+      if(!pick){ok=false;break}
+      legs.push(pick);players.add(pick.p.id);perGame[pick.m.game]=(perGame[pick.m.game]||0)+1;lp+=Math.log(pick.dec);
+    }
+    if(ok&&legs.length===n)return legs;
+  }
+  return null;
+}
+function quickPickOdds(raw,rawLegs){
   const t=parseInt(String(raw||"").replace(/\s/g,""),10);
   if(isNaN(t)||Math.abs(t)<100){qpMsg("Type American odds like +500 or -150.");return}
-  const lo=amDecSafe(t-99),hi=amDecSafe(t+99),src=qpSrc,MAXLEGS=15;
+  const lo=amDecSafe(t-99),hi=amDecSafe(t+99),src=qpSrc,MAXLEGS=15,label=(t>0?"+":"")+t;
+  let n=parseInt(String(rawLegs||"").trim(),10);const typedLegs=!isNaN(n);
+  if(typedLegs&&(n<2||n>MAXLEGS)){qpMsg(`Pick between 2 and ${MAXLEGS} legs.`);return}
+  // no leg count typed: about one leg per +100 (+500 -> 5 legs), at least 2
+  if(!typedLegs)n=Math.min(MAXLEGS,Math.max(2,Math.round(t/100)));
   const prod=l=>l.reduce((x,c)=>x*c.dec,1);
-  // 3-pointer props are streaky, so push them behind every other prop of similar likelihood
-  const TPM_PENALTY=0.15;
-  const cands=qpCandidates(src).map(c=>({...c,score:c.score-(c.m.stat==="tpm"?TPM_PENALTY:0)})).sort((a,b)=>b.score-a.score);
-  const legs=pickLegs(cands,(c,l)=>l.length<MAXLEGS&&prod(l)*c.dec<=hi,l=>prod(l)>=lo||l.length>=MAXLEGS);
-  const got=prod(legs),ok=legs.length&&got>=lo&&got<=hi;
-  const label=(t>0?"+":"")+t;
+  const perLeg=Math.pow(Math.sqrt(lo*hi),1/n);
+  // allow longer-priced legs when a few legs have to cover a big price
+  const cands=qpCandidates(src,{maxDec:Math.max(2.5,perLeg*1.6),minMarket:Math.min(0.5,0.8/perLeg)})
+    .map(c=>({...c,score:c.score-(c.m.stat==="tpm"?0.15:0)}))  // 3-pointers are streaky: push them back
+    .sort((a,b)=>b.score-a.score);
+  let legs=pickExact(cands,n,lo,hi),note="";
+  if(!legs){                                         // can't hit the window with exactly n legs: get as close as possible
+    legs=pickLegs(cands,(c,l)=>l.length<MAXLEGS&&prod(l)*c.dec<=hi,l=>prod(l)>=lo||l.length>=MAXLEGS);
+    note=`Couldn't build ${n} legs at ${label}; used ${legs.length}.`;
+  }
   if(!legs.length){qpMsg(`No legs at ${src==="any"?"any source":srcName(src)} fit ${label}.`);return}
-  qpMsg(ok?"":`Closest the site could get to ${label} was ${decToAm(got)}.`);
-  addQuickParlay(`Most likely at ${label}`+(src==="any"?"":` · ${srcShort[src]}`),legs,{src,target:t,got:decToAm(got),hitTarget:ok});
+  const got=prod(legs),ok=got>=lo&&got<=hi;
+  qpMsg(note||(ok?"":`Closest the site could get to ${label} was ${decToAm(got)}.`));
+  addQuickParlay(`Most likely at ${label} · ${legs.length} legs`+(src==="any"?"":` · ${srcShort[src]}`),legs,{src,target:t,got:decToAm(got),hitTarget:ok,wantLegs:n});
 }
+function runOddsPick(scope){quickPickOdds($(scope==="m"?"#qpOddsM":"#qpOdds")?.value,$(scope==="m"?"#qpLegsM":"#qpLegs")?.value)}
 
 /* ---------- pictures ---------- */
 function logo(abbr,sz=20){const t=D&&D.teams[abbr];return t&&t.logo?`<img class="logo" src="${esc(t.logo)}" width="${sz}" height="${sz}" alt="" loading="lazy">`:""}
@@ -813,7 +850,7 @@ document.addEventListener("click",e=>{
   if(t.id==="dockTog"){openRoute("parlay");return}
   if(t.id==="newP3"){newParlay();return}
   if(t.dataset.qp){quickPick(+t.dataset.qp);return}
-  if(t.dataset.qpgo){quickPickOdds($("#"+t.dataset.qpgo)?.value);return}
+  if(t.dataset.qpgo){runOddsPick(t.dataset.qpgo);return}
   if(t.dataset.clear){parlays[+t.dataset.clear].legs=[];save();renderAll();return}
   if(t.dataset.goto){document.querySelector(`[data-tab="${t.dataset.goto}"]`).click();return}
 });
@@ -830,7 +867,7 @@ document.addEventListener("change",e=>{const t=e.target;
   if(t.dataset.qpsrc!==undefined){qpSrc=t.value;try{localStorage.setItem("pb-qpsrc",qpSrc)}catch(_){}return}
 });
 document.addEventListener("input",e=>{if(e.target.dataset.stake!==undefined)setStake(e.target.value)});
-document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.dataset?.qpodds!==undefined){e.preventDefault();quickPickOdds(e.target.value)}});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.dataset?.qpodds!==undefined){e.preventDefault();runOddsPick(e.target.dataset.qpodds)}});
 $("#q").addEventListener("input",renderProps);
 $("#oQ").addEventListener("input",()=>{oLimit=150;renderOdds()});
 
