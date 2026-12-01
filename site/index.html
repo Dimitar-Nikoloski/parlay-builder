@@ -286,6 +286,14 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
 .ghtime{font-size:12px}
 .ghbtn{white-space:nowrap;flex:none}
 .game.tap:hover{border-color:var(--accent)}
+.pchip{display:inline-flex;flex:none}
+.pchip .chip{border-top-right-radius:0;border-bottom-right-radius:0;border-right:0}
+.pchipx{font:600 15px/1 var(--body);border:1px solid var(--line);border-radius:0 var(--r) var(--r) 0;background:var(--surface);color:var(--muted);padding:0 10px;cursor:pointer}
+.pchipx:hover{background:var(--bad);border-color:var(--bad);color:#fff}
+.pchip .chip[aria-pressed="true"]+.pchipx{background:var(--fg);border-color:var(--fg);color:var(--bg)}
+.pchip .chip[aria-pressed="true"]+.pchipx:hover{background:var(--bad);border-color:var(--bad);color:#fff}
+.chip.delall{flex:none;color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line));background:transparent}
+.chip.delall:hover,.chip.delall.armed{background:var(--bad);color:#fff;border-color:var(--bad)}
 .btn.delall{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
 .btn.delall:hover,.btn.delall.armed{background:var(--bad);color:#fff;border-color:var(--bad)}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
@@ -671,8 +679,7 @@ function builderView(){
     <p class="pm" style="margin:0">Type the parlay odds you want (for example +500) and, if you like, how many legs. The site builds the most likely parlay that pays within 99 of your odds, so +401 to +599. Leave legs empty and it uses about one leg per +100, so +500 gets 5 legs. <span class="qpmsg" role="status"></span></p>
     <div class="qprow">
     <label class="pm" for="qpSrcM">Every leg bettable at</label><select id="qpSrcM" data-qpsrc>${[["fd","FanDuel"],["ks","Kalshi"],["pm","Polymarket"],["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${l}</option>`).join("")}</select></div></section>
-  <section><div class="controls" style="margin:0 0 10px"><div class="ctl" style="min-width:0;flex:1 1 100%"><span class="lbl">Your parlays</span><div class="chips pchips">${parlays.map((p,i)=>`<button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button>`).join("")}<button class="chip" id="newP3">+ New parlay</button></div></div>
-    ${parlays.length>1||pl.legs.length?`<div class="ctl"><span class="lbl">&nbsp;</span><button class="btn sm delall" data-delall>Delete all ${parlays.length} parlays</button></div>`:""}
+  <section><div class="controls" style="margin:0 0 10px"><div class="ctl" style="min-width:0;flex:1 1 100%"><span class="lbl">Your parlays</span><div class="chips pchips">${parlays.map((p,i)=>`<span class="pchip"><button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button><button class="pchipx" data-delp="${i}" aria-label="Delete ${esc(p.name)}" title="Delete this parlay">×</button></span>`).join("")}<button class="chip" id="newP3">+ New parlay</button>${parlays.length>1||pl.legs.length?`<button class="chip delall" data-delall>Clear all ${parlays.length}</button>`:""}</div></div>
     <div class="ctl"><label class="lbl" for="stakeM">Stake ($)</label><input type="number" id="stakeM" data-stake min="0" step="1" value="${stakeAmt}" style="width:100px"></div></div>
     ${parlayCard(pl,active,r,"m-")}</section>`;
 }
@@ -955,7 +962,8 @@ document.addEventListener("click",e=>{
   if(t.dataset.rm){const[i,j]=t.dataset.rm.split("|").map(Number);parlays[i].legs.splice(j,1);save();renderAll();return}
   if(t.dataset.activate){active=+t.dataset.activate;save();renderAll();return}
   if(t.dataset.dup){const i=+t.dataset.dup;parlays.splice(i+1,0,{name:parlays[i].name+" copy",legs:parlays[i].legs.map(l=>({...l}))});active=i+1;save();renderAll();return}
-  if(t.dataset.delp){const i=+t.dataset.delp;parlays.splice(i,1);if(!parlays.length)parlays=[{name:"Parlay 1",legs:[]}];active=Math.min(active,parlays.length-1);save();renderAll();return}
+  if(t.dataset.delp){const i=+t.dataset.delp;parlays.splice(i,1);if(!parlays.length)parlays=[{name:"Parlay 1",legs:[]}];
+    if(i<active)active--;active=Math.max(0,Math.min(active,parlays.length-1));save();renderAll();return}
   if(t.id==="newP"||t.id==="newP2"){newParlay();return}
   if(t.id==="mclose"){closeModal();return}
   if(t.id==="mback"){history.back();return}
