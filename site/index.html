@@ -202,8 +202,9 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
 .mini td:first-child,.mini th:first-child{text-align:left}
 .mini tr.click{cursor:pointer}.mini tr.click:hover td{background:var(--surface-2)}
 .mini tr.sel td{background:var(--warn-bg)}
-.altrow{align-items:center}
-.altrow .lineIn{width:72px}
+.altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
+.lineSel{font:600 14px var(--mono);padding:8px 10px;min-width:0;max-width:100%;flex:0 1 360px;cursor:pointer}
+.altrow .btn.sm{width:34px;padding:6px 0;font-size:15px;line-height:1}
 .boxw{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{font:600 12px var(--body);border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:6px 11px;cursor:pointer}
@@ -640,6 +641,14 @@ function head(p,sz=32){return p&&p.img?`<img class="head" src="${esc(p.img)}" wi
 
 /* ---------- detail views (#game-ID / #player-ID) ---------- */
 let mStat="pts";const mLines={};
+/* Lines worth checking for this player and stat: from about 40% of his average up to
+   about 150% (or his best game), every .5, plus any line the books posted outside that. */
+function lineRange(p,s,extra){
+  const avg=val(p,s)||0,log=p.log||[],best=log.length?Math.max(...log.map(g=>val(g,s))):avg;
+  const lo=Math.max(0.5,Math.floor(avg*0.4)+0.5),hi=Math.max(Math.ceil(Math.max(avg*1.5,best))+0.5,lo+3);
+  const set=new Set(extra||[]);for(let x=lo;x<=hi+1e-9;x+=1)set.add(x);
+  return[...set].sort((a,b)=>a-b);
+}
 const STATCOLS=[["min","MIN"],["pts","PTS"],["reb","REB"],["ast","AST"],["tpm","3PM"],["stl","STL"],["blk","BLK"],["tov","TO"]];
 function avgOf(gs){if(!gs||!gs.length)return null;const n=gs.length,s=k=>gs.reduce((t,g)=>t+(+g[k]||0),0);
   const o={gp:n};STATCOLS.forEach(([k])=>o[k]=s(k)/n);
@@ -688,8 +697,10 @@ function playerView(p){
     ${o?`<span>Tonight <b>${esc(o.at)} ${logo(opp,16)} ${esc(opp)}</b> · ${fmtTime(o.g.date)} · ${esc(opp)} defense #${ot?.defRank??"–"} (allows ${f1(ot?.oppg)} PPG)</span>`:""}</div>
     ${inj?`<div class="warnbox" style="margin-top:8px">${injPill(inj)} ${esc(inj.detail||"")}</div>`:""}</div></div>
   <section><h3>Hit rates</h3><div class="chips" style="margin:8px 0 10px">${STATS.map(([k,l])=>`<button class="chip" aria-pressed="${k===mStat}" data-mstat="${k}">${l}</button>`).join("")}</div>
-    <div class="chips altrow" style="margin:0 0 8px"><span class="lbl">Line</span>${alts.map(ln=>`<button class="chip" aria-pressed="${ln===line}" data-mline="${ln}" title="${posted.some(m=>m.line===ln)?"Posted line":"Not posted"}">${ln}${ln===mainL&&bookLine(p,mStat)!=null?" ★":""}</button>`).join("")}
-      <input type="number" class="lineIn" id="mLineIn" data-mlinein step="0.5" min="0" placeholder="Type" aria-label="Check any line" value=""></div>
+    <div class="altrow"><label class="lbl" for="mLineSel">Line</label>
+      <select id="mLineSel" class="lineSel" data-mlinesel>${lineRange(p,mStat,alts).map(ln=>{const ov=priceAt(ln,"over"),h=hrAt(log.slice(0,10),ln);
+        return`<option value="${ln}" ${ln===line?"selected":""}>Over ${ln}${ln===mainL&&bookLine(p,mStat)!=null?"  ★ main line":""}  ·  L10 ${h.t}${ov?`  ·  ${fmtAm(ov.m.prices[ov.b])} ${srcShort[ov.b]}`:""}</option>`}).join("")}</select>
+      <button class="btn sm" data-mstep="-1" aria-label="Lower line">−</button><button class="btn sm" data-mstep="1" aria-label="Higher line">+</button></div>
     <p class="pm" style="margin:0 0 8px">Over ${line} ${SL[mStat]}${line===mainL&&bookLine(p,mStat)!=null?" (★ main line the books are offering)":posted.some(m=>m.line===line)?" (alt line)":bookLine(p,mStat)==null&&line===mainL?" (no posted line, half a point under his season average)":" (your line)"}</p>
     <div class="hits">${cards.map(([l,gs])=>{const h=hr(gs),a=avgOf(gs);return`<div class="hitc"><span class="lbl">${esc(l)}</span><span class="v ${h.r==null?"":h.r>=.7?"delta-up":h.r<.4?"delta-dn":""}">${h.t}</span><span class="pm">avg ${a?f1(gs.reduce((t,g)=>t+val(g,mStat),0)/gs.length):"–"}</span></div>`}).join("")}</div></section>
   <section>${log.length?bigChart(log.slice(0,15),mStat,line):'<p class="pm">No game log this season.</p>'}</section>
@@ -762,7 +773,7 @@ window.addEventListener("hashchange",renderRoute);
 function setMLine(v){const id=location.hash.startsWith("#player-")?location.hash.slice(8):null;if(!id||isNaN(v))return;mLines[id+"|"+mStat]=v;renderRoute()}
 document.addEventListener("click",e=>{                // alt-line table rows
   if(e.target.closest(".pc,button"))return;const r=e.target.closest("tr[data-mline]");if(r)setMLine(+r.dataset.mline)});
-document.addEventListener("change",e=>{if(e.target.dataset?.mlinein!==undefined){const v=parseFloat(e.target.value);if(!isNaN(v))setMLine(Math.round(v*2)/2)}});
+document.addEventListener("change",e=>{if(e.target.dataset?.mlinesel!==undefined){setMLine(+e.target.value);$("#mLineSel")?.focus()}});
 document.addEventListener("click",e=>{
   if(e.target.closest(".add,.pc"))return;            // price/add buttons inside a row keep their own action
   const t=e.target.closest("[data-player],[data-game]");if(!t)return;
@@ -795,6 +806,7 @@ document.addEventListener("click",e=>{
   if(t.id==="mback"){history.back();return}
   if(t.dataset.mstat){mStat=t.dataset.mstat;renderRoute();return}
   if(t.dataset.mline){setMLine(+t.dataset.mline);return}
+  if(t.dataset.mstep){const sel=$("#mLineSel");if(sel){const i=Math.min(sel.options.length-1,Math.max(0,sel.selectedIndex+ +t.dataset.mstep));setMLine(+sel.options[i].value)}return}
   if(t.id==="dockTog"){openRoute("parlay");return}
   if(t.id==="newP3"){newParlay();return}
   if(t.dataset.qp){quickPick(+t.dataset.qp);return}
