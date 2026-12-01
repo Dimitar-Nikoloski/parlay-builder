@@ -286,6 +286,8 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
 .ghtime{font-size:12px}
 .ghbtn{white-space:nowrap;flex:none}
 .game.tap:hover{border-color:var(--accent)}
+.btn.delall{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
+.btn.delall:hover,.btn.delall.armed{background:var(--bad);color:#fff;border-color:var(--bad)}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -389,7 +391,7 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
     <p class="sub">Build as many parlays as you like. Each one is priced at every source that offers all of its legs, and the best payout is marked green. Sportsbooks price same-game legs differently, so treat those totals as an estimate.</p>
     <div class="controls">
       <div class="ctl"><label class="lbl" for="stake">Stake per parlay ($)</label><input type="number" id="stake" data-stake value="10" min="0" step="1"></div>
-      <button class="btn primary" id="newP2">+ New parlay</button>
+      <button class="btn primary" id="newP2">+ New parlay</button><button class="btn delall" data-delall>Delete all parlays</button>
     </div>
     <div class="cmp" id="cmp"></div>
     <div class="plist" id="plist"></div>
@@ -670,6 +672,7 @@ function builderView(){
     <div class="qprow">
     <label class="pm" for="qpSrcM">Every leg bettable at</label><select id="qpSrcM" data-qpsrc>${[["fd","FanDuel"],["ks","Kalshi"],["pm","Polymarket"],["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${l}</option>`).join("")}</select></div></section>
   <section><div class="controls" style="margin:0 0 10px"><div class="ctl" style="min-width:0;flex:1 1 100%"><span class="lbl">Your parlays</span><div class="chips pchips">${parlays.map((p,i)=>`<button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button>`).join("")}<button class="chip" id="newP3">+ New parlay</button></div></div>
+    ${parlays.length>1||pl.legs.length?`<div class="ctl"><span class="lbl">&nbsp;</span><button class="btn sm delall" data-delall>Delete all ${parlays.length} parlays</button></div>`:""}
     <div class="ctl"><label class="lbl" for="stakeM">Stake ($)</label><input type="number" id="stakeM" data-stake min="0" step="1" value="${stakeAmt}" style="width:100px"></div></div>
     ${parlayCard(pl,active,r,"m-")}</section>`;
 }
@@ -964,6 +967,10 @@ document.addEventListener("click",e=>{
   if(t.id==="newP3"){newParlay();return}
   if(t.dataset.qp){quickPick(+t.dataset.qp);return}
   if(t.dataset.lotto!==undefined){quickLotto();return}
+  if(t.dataset.delall!==undefined){
+    if(t.dataset.armed){parlays=[{name:"Parlay 1",legs:[]}];active=0;save();qpMsg("");renderAll();return}
+    t.dataset.armed="1";t.classList.add("armed");const was=t.textContent;t.textContent=`Tap again to delete all ${parlays.length}`;
+    setTimeout(()=>{if(t.isConnected){delete t.dataset.armed;t.classList.remove("armed");t.textContent=was}},4000);return}
   if(t.dataset.qpgo){runOddsPick(t.dataset.qpgo);return}
   if(t.dataset.clear){parlays[+t.dataset.clear].legs=[];save();renderAll();return}
   if(t.dataset.goto){document.querySelector(`[data-tab="${t.dataset.goto}"]`).click();return}
