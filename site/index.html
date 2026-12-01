@@ -43,6 +43,20 @@ nav button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink
 nav .count{font-family:var(--mono);font-size:11px;margin-left:6px;opacity:.85}
 .target{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);padding-block:0 10px;flex-wrap:wrap}
 .target select{padding:5px 8px;font-size:12px}
+.btn.sm{padding:5px 10px;font-size:12px}
+.qp{display:flex;align-items:center;gap:6px;margin-left:auto}
+.dockw{padding-block:0 10px}
+.docktog{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;font:600 13px var(--body);background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;text-align:left}
+.docktog:hover{border-color:var(--accent)}
+.docktog[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.chev{transition:transform .15s}
+.dock{margin-top:6px;border:1px solid var(--line);border-radius:8px;background:var(--surface);max-height:min(50vh,420px);overflow-y:auto}
+.dleg{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+.dleg .t{font-weight:600;overflow-wrap:anywhere}.dleg .d{font-size:11px;color:var(--muted)}
+.dfoot{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:10px 12px;background:var(--surface-2);font-size:12px;color:var(--muted);position:sticky;bottom:0}
+.dfoot b{color:var(--fg)}
+.dfoot .sp{flex:1}
+@media (max-width:560px){.qp{margin-left:0}.dleg{grid-template-columns:minmax(0,1fr) auto auto}.dleg .hrc{display:none}}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 main{padding-block:20px 48px}
 h2{font-family:var(--display);font-weight:700;font-size:22px;text-transform:uppercase;letter-spacing:.03em;margin:0 0 4px;text-wrap:balance}
@@ -169,7 +183,12 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
       <button role="tab" aria-selected="false" data-tab="slip">Parlays<span class="count" id="legCount">0</span></button>
     </nav>
   </div>
-  <div class="wrap target"><label for="activeSel">Adding picks to</label><select id="activeSel"></select><button class="btn" id="newP" style="padding:5px 10px;font-size:12px">+ New parlay</button><span id="activeInfo"></span></div>
+  <div class="wrap target"><label for="activeSel">Adding picks to</label><select id="activeSel"></select><button class="btn sm" id="newP">+ New parlay</button>
+    <span class="qp"><label for="qpSrc">Quick pick at</label><select id="qpSrc"><option value="fd">FanDuel</option><option value="ks">Kalshi</option><option value="pm">Polymarket</option><option value="any">Any source</option></select><button class="btn sm" data-qp="5">5 legs</button><button class="btn sm" data-qp="10">10 legs</button></span></div>
+  <div class="wrap dockw">
+    <button class="docktog" id="dockTog" aria-expanded="false" aria-controls="dock"><span id="dockSum">No legs yet</span><span class="chev" aria-hidden="true">▾</span></button>
+    <div class="dock" id="dock" hidden></div>
+  </div>
 </header>
 
 <main class="wrap">
@@ -469,7 +488,62 @@ function renderSlip(){
       ${r.sgp?'<span class="warnbox">Same-game legs: books reprice these as a same-game parlay, usually shorter than shown.</span>':""}</div></div>`}).join("");
 }
 
-function renderAll(){renderHot();renderGames();renderOdds();renderProps();renderSlip()}
+/* ---------- legs dropdown under the header ---------- */
+let dockOpen=false;try{dockOpen=localStorage.getItem("pb-dock")==="1"}catch(_){}
+function renderDock(){
+  const pl=P(),r=priceParlay(pl),b=r.bestS;
+  $("#dockSum").textContent=pl.legs.length
+    ?`${pl.name}: ${pl.legs.length} leg${pl.legs.length===1?"":"s"}`+(b?` · ${decToAm(r.per[b].dec)} at ${srcName(b)} · $${(r.stake*r.per[b].dec).toFixed(2)} on $${r.stake}`:r.mix?` · ${decToAm(r.mix)} (no single source has every leg)`:"")
+    :`${pl.name}: no legs yet. Tap a price or + to add one, or use Quick pick.`;
+  if(pl.asked&&pl.legs.length<pl.asked)$("#dockSum").textContent+=` · only ${pl.legs.length} of ${pl.asked} legs qualified`;
+  $("#dockTog").setAttribute("aria-expanded",dockOpen);$("#dock").hidden=!dockOpen;
+  if(!dockOpen)return;
+  $("#dock").innerHTML=pl.legs.length?r.legs.map((l,j)=>{const bs=l.manual?null:(b&&l.prices[b]!=null?b:best({prices:l.prices}));
+    const price=l.manual?(l.odds||"–"):bs?`${fmtAm(l.prices[bs])} <span class="pm">${srcShort[bs]}</span>`:"–";
+    return`<div class="dleg"><div><div class="t">${esc(l.label)}</div><div class="d">${esc(l.sub||"")}</div></div>
+      <span class="hrc">${l.prob!=null?`<span class="hr ${hrCls(l.prob)}" title="Model hit chance">${Math.round(l.prob*100)}%</span>`:""}</span>
+      <span class="num">${price}</span><button class="x" data-rm="${active}|${j}" aria-label="Remove leg">×</button></div>`}).join("")+
+    `<div class="dfoot"><span>Best book: <b class="num">${b?`${decToAm(r.per[b].dec)} ${esc(srcName(b))}`:"–"}</b></span>
+      <span>Model hit chance: <b class="num">${r.model!=null?(r.model*100).toFixed(1)+"%":"–"}</b></span>
+      <span class="sp"></span><button class="btn sm" data-goto="slip">Compare all sources</button><button class="btn sm" data-clear="${active}">Clear</button></div>`
+    :`<div class="empty">No legs yet. Tap any price or + on the Slate, Odds screen or Prop lab, or hit Quick pick.</div>`;
+}
+
+/* ---------- quick pick: the N props most likely to hit ---------- */
+function quickPick(n){
+  const src=$("#qpSrc").value,cands=[];
+  for(const m of D.markets){
+    if(m.type!=="prop"||!m.pid)continue;
+    if(src!=="any"&&m.prices[src]==null)continue;    // every leg must be bettable at the chosen source
+    const p=D.players.find(x=>x.id===m.pid);if(!p||!p.log||p.log.length<8)continue;
+    if(injOf(p.name))continue;                       // skip anyone on the injury report
+    const srcs=Object.keys(m.prices);if(!srcs.length)continue;
+    const dec=amToDec(m.prices[src==="any"?best(m):src]);if(!dec||dec<1.25)continue; // nothing juicier than -400
+    const h=hits(p,m.stat,m.line,15,m.side);if(h.n<8)continue;
+    const model=(h.h+1)/(h.n+2);
+    if(dec>2.5)continue;                              // longshots aren't "likely" (also drops stale exchange quotes)
+    const market=srcs.reduce((t,s)=>t+1/amToDec(m.prices[s]),0)/srcs.length; // avg implied chance across sources
+    if(market<0.5)continue;
+    cands.push({m,p,score:(model+market)/2+0.01*(srcs.length-1)});
+  }
+  cands.sort((a,b)=>b.score-a.score);
+  const players=new Set(),perGame={},legs=[];
+  for(const cap of [2,3,99]){                        // limit same-game stacking; loosen only if short of legs
+    for(const c of cands){
+      if(legs.length>=n)break;
+      if(players.has(c.p.id)||(perGame[c.m.game]||0)>=cap)continue;
+      players.add(c.p.id);perGame[c.m.game]=(perGame[c.m.game]||0)+1;legs.push({key:c.m.key});
+    }
+    if(legs.length>=n)break;
+  }
+  if(!legs.length){$("#dockSum").textContent=`No props at ${src==="any"?"any source":srcName(src)} qualify for a quick pick right now.`;return}
+  const base=`Quick pick ${n}`+(src==="any"?"":` ${srcShort[src]}`);
+  parlays.push({name:base+(parlays.some(p=>p.name.startsWith(base))?` (${parlays.length+1})`:""),legs,asked:n});
+  active=parlays.length-1;dockOpen=true;try{localStorage.setItem("pb-dock","1")}catch(_){}
+  save();renderAll();
+}
+
+function renderAll(){renderHot();renderGames();renderOdds();renderProps();renderSlip();renderDock()}
 
 /* ---------- events ---------- */
 function newParlay(){parlays.push({name:`Parlay ${parlays.length+1}`,legs:[]});active=parlays.length-1;save();renderAll()}
@@ -489,6 +563,10 @@ document.addEventListener("click",e=>{
   if(t.dataset.dup){const i=+t.dataset.dup;parlays.splice(i+1,0,{name:parlays[i].name+" copy",legs:parlays[i].legs.map(l=>({...l}))});active=i+1;save();renderAll();return}
   if(t.dataset.delp){const i=+t.dataset.delp;parlays.splice(i,1);if(!parlays.length)parlays=[{name:"Parlay 1",legs:[]}];active=Math.min(active,parlays.length-1);save();renderAll();return}
   if(t.id==="newP"||t.id==="newP2"){newParlay();return}
+  if(t.id==="dockTog"){dockOpen=!dockOpen;try{localStorage.setItem("pb-dock",dockOpen?"1":"0")}catch(_){}renderDock();return}
+  if(t.dataset.qp){quickPick(+t.dataset.qp);return}
+  if(t.dataset.clear){parlays[+t.dataset.clear].legs=[];save();renderAll();return}
+  if(t.dataset.goto){document.querySelector(`[data-tab="${t.dataset.goto}"]`).click();return}
 });
 document.addEventListener("click",e=>{const th=e.target.closest("th");if(!th)return;
   if(th.dataset.k&&th.dataset.k!=="add"){if(sortKey===th.dataset.k)sortDir*=-1;else{sortKey=th.dataset.k;sortDir=["name","opp"].includes(sortKey)?1:-1}renderProps()}
