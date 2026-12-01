@@ -59,7 +59,8 @@ for conf in st['children']:
         a = en['team']['abbreviation']; s = {x['name']: x for x in en['stats']}
         v = lambda k: s.get(k, {}).get('value')
         d = lambda k: s.get(k, {}).get('displayValue')
-        teams[a] = {'abbr': a, 'name': en['team']['displayName'], 'conf': conf['abbreviation'] if 'abbreviation' in conf else conf['name'],
+        teams[a] = {'abbr': a, 'name': en['team']['displayName'], 'id': en['team'].get('id'),
+                    'logo': (en['team'].get('logos') or [{}])[0].get('href'), 'conf': conf['abbreviation'] if 'abbreviation' in conf else conf['name'],
                     'w': v('wins'), 'l': v('losses'), 'ppg': v('avgPointsFor'), 'oppg': v('avgPointsAgainst'),
                     'diff': v('differential'), 'streak': d('streak'), 'home': d('Home') or d('home'), 'road': d('Road') or d('road'),
                     'l10': d('Last Ten Games') or d('lasttengames')}
@@ -88,34 +89,52 @@ for a in pl:
         for n, val in zip(cats[c['name']], c['values']): row[n] = val
     at = a['athlete']
     players.append({'id': at['id'], 'name': at['displayName'], 'team': at.get('teamShortName'), 'pos': (at.get('position') or {}).get('abbreviation'),
+                    'img': (at.get('headshot') or {}).get('href'), 'age': at.get('age'), 'debut': at.get('debutYear'),
                     'gp': row.get('gamesPlayed'), 'min': row.get('avgMinutes'), 'pts': row.get('avgPoints'), 'reb': row.get('avgRebounds'),
                     'ast': row.get('avgAssists'), 'tpm': row.get('avgThreePointFieldGoalsMade'), 'stl': row.get('avgSteals'), 'blk': row.get('avgBlocks'),
                     'tov': row.get('avgTurnovers'), 'fgp': row.get('fieldGoalPct'), 'tpp': row.get('threePointFieldGoalPct'), 'ftp': row.get('freeThrowPct'),
                     'dd': row.get('doubleDouble'), 'td': row.get('tripleDouble')})
 players = [p for p in players if (p['gp'] or 0) >= 5]
 
-# --- Game logs for rotation players on tonight's teams
-targets = [p for p in players if p['team'] in playing and (p['min'] or 0) >= 18]
-def gl(p):
-    try:
-        j = get(f"https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{p['id']}/gamelog")
-    except Exception: return p['id'], []
+# --- Game logs for everyone on tonight's teams: full current season + last season's games vs tonight's opponent
+season = (RAW['stats.json'].get('currentSeason') or {}).get('year')
+opp_of = {}
+for g in games: opp_of[g['away']['abbr']] = g['home']['abbr']; opp_of[g['home']['abbr']] = g['away']['abbr']
+targets = [p for p in players if p['team'] in playing]
+GL = 'https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{}/gamelog'
+def parse_log(j):
     names = j['names']; evmeta = j.get('events', {}); out = []
     for stype in j.get('seasonTypes', []):
         if 'Regular' not in stype.get('displayName', ''): continue
         for cat in stype.get('categories', []):
             for ev in cat.get('events', []):
                 s = dict(zip(names, ev['stats'])); m = evmeta.get(ev['eventId'], {})
-                tpm = int(s['threePointFieldGoalsMade-threePointFieldGoalsAttempted'].split('-')[0])
+                fgm, fga = map(int, s['fieldGoalsMade-fieldGoalsAttempted'].split('-'))
+                tpm, tpa = map(int, s['threePointFieldGoalsMade-threePointFieldGoalsAttempted'].split('-'))
+                ftm, fta = map(int, s['freeThrowsMade-freeThrowsAttempted'].split('-'))
                 out.append({'d': m.get('gameDate', '')[:10], 'opp': m.get('opponent', {}).get('abbreviation'), 'at': m.get('atVs'),
-                            'res': m.get('gameResult'), 'min': int(float(s['minutes'] or 0)), 'pts': int(s['points']), 'reb': int(s['totalRebounds']),
-                            'ast': int(s['assists']), 'tpm': tpm, 'stl': int(s['steals']), 'blk': int(s['blocks'])})
+                            'res': m.get('gameResult'), 'score': m.get('score'), 'min': int(float(s['minutes'] or 0)),
+                            'pts': int(s['points']), 'reb': int(s['totalRebounds']), 'ast': int(s['assists']),
+                            'tpm': tpm, 'tpa': tpa, 'fgm': fgm, 'fga': fga, 'ftm': ftm, 'fta': fta,
+                            'stl': int(s['steals']), 'blk': int(s['blocks']), 'tov': int(s['turnovers']), 'pf': int(s['fouls'])})
     out.sort(key=lambda x: x['d'], reverse=True)
-    return p['id'], out[:15]
-with cf.ThreadPoolExecutor(8) as ex:
+    return out
+def gl(p):
+    cur, h2h = [], []
+    try: cur = parse_log(get(GL.format(p['id'])))
+    except Exception: pass
+    opp = opp_of.get(p['team'])
+    if season and opp:
+        try: h2h = [g for g in parse_log(get(GL.format(p['id']) + f'?season={season - 1}')) if g['opp'] == opp]
+        except Exception: pass
+    return p['id'], (cur, h2h)
+with cf.ThreadPoolExecutor(10) as ex:
     logs = dict(ex.map(gl, targets))
 for p in players:
-    if p['id'] in logs: p['log'] = logs[p['id']]
+    if p['id'] in logs:
+        cur, h2h = logs[p['id']]
+        if cur: p['log'] = cur
+        if h2h: p['h2hPrev'] = h2h
 
 data = {'generated': today.get('day', {}).get('date'), 'slateDate': day,
         'source': 'ESPN public data; odds from ' + ((games[0].get('odds') or {}).get('book') or 'n/a' if games else 'n/a'),
