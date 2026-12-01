@@ -88,13 +88,19 @@ nav .count{font-family:var(--mono);font-size:11px;margin-left:6px;opacity:.85}
   nav::-webkit-scrollbar{display:none}
   nav button{white-space:nowrap;flex:none}
   .target{background:var(--surface);border-bottom:1px solid var(--line);padding-block:8px}
-  .target{flex-wrap:nowrap}
   .target select{flex:1;min-width:0;max-width:none}
   .target #newP{white-space:nowrap}
-  .srcs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}
+  main .srcs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}
   .srcs::-webkit-scrollbar{display:none}
   .src{flex:none}
-  .qp{display:none}
+  .target{flex-wrap:wrap}
+  .qp{width:100%;margin-left:0;flex-wrap:wrap;gap:6px}
+  .qp>.lbl{width:100%}
+  .qp>.btn{flex:1 1 40%}
+  .qp .oddsbox{width:100%}
+  .qp .oddsbox .oddsIn{flex:1 1 0;width:auto;min-width:0}
+  .qp .oddsbox .btn{flex:none}
+  .qp .qpmsg{width:100%}
   .dockw{position:fixed;left:0;right:0;bottom:0;z-index:20;margin:0;max-width:none;background:var(--surface);border-top:1px solid var(--line);
     padding:8px max(12px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));box-shadow:0 -6px 18px color-mix(in srgb,var(--fg) 10%,transparent)}
   .docktog{padding:10px 12px}
@@ -258,6 +264,16 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
 .mini td:first-child,.mini th:first-child{text-align:left}
 .mini tr.click{cursor:pointer}.mini tr.click:hover td{background:var(--surface-2)}
 .mini tr.sel td{background:var(--warn-bg)}
+.h2h{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:10px 12px;margin:0 0 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.h2hhd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 12px}
+.h2hhd .lbl{display:inline-flex;align-items:center;gap:6px;color:var(--fg)}
+.h2hrow{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
+.h2ht{flex:none;min-width:104px;border:1px solid var(--line);border-left:3px solid var(--bar-under);border-radius:var(--r);padding:6px 9px;display:flex;flex-direction:column;gap:1px}
+.h2ht .v{font:800 24px/1.05 var(--display)}
+.h2ht.ov{border-left-color:var(--accent)}
+.h2ht.ov .v{color:var(--accent)}
+.tap{cursor:pointer}
+.hotc.tap:hover{border-color:var(--accent)}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -470,7 +486,7 @@ function renderHot(){
   cands.sort((a,b)=>b.h.r-a.h.r||b.h5.r-a.h5.r||b.dec-a.dec);
   const seen=new Set(),top=[];for(const c of cands){const k=c.p.id+c.m.stat;if(seen.has(c.p.id))continue;seen.add(c.p.id);top.push(c);if(top.length>=12)break}
   $("#hot").innerHTML=top.length?top.map(c=>{const o=oppOf(c.p.team);
-    return`<div class="hotc"><div class="top"><button class="plink" data-player="${esc(c.p.id)}">${head(c.p,36)}<span class="nm pn">${esc(c.p.name)}</span></button><span class="pm">${logo(c.p.team,16)} ${esc(c.p.team)} ${o?esc(o.at+" "+o.opp):""}</span></div>
+    return`<div class="hotc tap" data-player="${esc(c.p.id)}"><div class="top"><button class="plink" data-player="${esc(c.p.id)}">${head(c.p,36)}<span class="nm pn">${esc(c.p.name)}</span></button><span class="pm">${logo(c.p.team,16)} ${esc(c.p.team)} ${o?esc(o.at+" "+o.opp):""}</span></div>
     <div class="row"><span class="prop">O ${c.m.line} ${SL[c.m.stat]}</span>${spark(c.p,c.m.stat,c.m.line,"over")}</div>
     <div class="row"><span><span class="hr p-good">${c.h.h}/${c.h.n}</span> <span class="pm">L10 · L5 ${c.h5.h}/${c.h5.n}</span></span>
     <span class="num" title="Best price">${fmtAm(c.m.prices[c.b])} <span class="pm">${srcShort[c.b]}</span></span>
@@ -544,7 +560,7 @@ function renderProps(){
   $("#ptab thead").innerHTML="<tr>"+COLS.map(([k,l])=>`<th data-k="${k}" class="${k===sortKey?"sorted":""}">${l}${k===sortKey?(sortDir<0?" ↓":" ↑"):""}</th>`).join("")+"</tr>";
   const{rows,side}=propRows();
   $("#ptab tbody").innerHTML=rows.map(r=>{const p=r.p,d=r.l5!=null?r.l5-r.season:0,k=r.m?r.m.key:propKey(p,stat,side,r.line);
-    return`<tr><td><button class="plink" data-player="${esc(p.id)}">${head(p,32)}<span><span class="pn">${esc(p.name)}</span> ${injPill(r.inj)}<br><span class="pm">${logo(p.team,14)} ${esc(p.team)} · ${esc(p.pos||"")} · ${p.gp} GP</span></span></button></td>
+    return`<tr class="tap" data-player="${esc(p.id)}"><td><button class="plink" data-player="${esc(p.id)}">${head(p,32)}<span><span class="pn">${esc(p.name)}</span> ${injPill(r.inj)}<br><span class="pm">${logo(p.team,14)} ${esc(p.team)} · ${esc(p.pos||"")} · ${p.gp} GP</span></span></button></td>
     <td>${r.o?`${esc(r.o.at)} ${esc(r.o.opp)} <span class="pill ${r.ot&&r.ot.defRank>=21?"p-good":r.ot&&r.ot.defRank<=10?"p-out":"p-mid"}" title="Opponent points-allowed rank">#${r.ot?r.ot.defRank:"–"} D</span>`:"–"}</td>
     <td class="num">${f1(p.min)}</td><td class="num">${f1(r.season)}</td>
     <td class="num ${d>0.5?"delta-up":d<-0.5?"delta-dn":""}">${f1(r.l5)}</td><td class="num">${f1(r.l10)}</td>
@@ -803,6 +819,10 @@ function playerView(p){
     ${o?`<span>Tonight <b>${esc(o.at)} ${logo(opp,16)} ${esc(opp)}</b> · ${fmtTime(o.g.date)} · ${esc(opp)} defense #${ot?.defRank??"–"} (allows ${f1(ot?.oppg)} PPG)</span>`:""}</div>
     ${inj?`<div class="warnbox" style="margin-top:8px">${injPill(inj)} ${esc(inj.detail||"")}</div>`:""}</div></div>
   <section><h3>Hit rates</h3><div class="chips" style="margin:8px 0 10px">${STATS.map(([k,l])=>`<button class="chip" aria-pressed="${k===mStat}" data-mstat="${k}">${l}</button>`).join("")}</div>
+    <div class="h2h"><div class="h2hhd"><span class="lbl">H2H vs ${opp?logo(opp,16)+" "+esc(opp):"tonight's opponent"}</span>
+      ${h2h.length?`<span class="pm"><b class="num">${hr(h2h).t}</b> over ${line} · avg <b class="num">${f1(h2h.reduce((t,g)=>t+val(g,mStat),0)/h2h.length)}</b> ${SL[mStat]}</span>`:""}</div>
+      ${h2h.length?`<div class="h2hrow">${h2h.map(g=>{const v=val(g,mStat),ov=v>line;return`<div class="h2ht ${ov?"ov":""}" title="${esc(g.d)}"><span class="v">${v}</span><span class="pm">${esc(g.at)} ${esc(g.opp)} · ${esc(g.d.slice(5).replace("-","/")+"/"+g.d.slice(2,4))}</span><span class="pm"><b class="${g.res==="W"?"delta-up":"delta-dn"}">${esc(g.res||"")}</b> ${esc(g.score||"")} · ${g.min} min</span></div>`}).join("")}</div>`
+      :`<p class="pm" style="margin:4px 0 0">No games against ${esc(opp||"this team")} this season or last.</p>`}</div>
     <div class="altrow"><label class="lbl" for="mLineSel">Line</label>
       <select id="mLineSel" class="lineSel" data-mlinesel>${lineRange(p,mStat,alts).map(ln=>{const ov=priceAt(ln,"over"),h=hrAt(log.slice(0,10),ln);
         return`<option value="${ln}" ${ln===line?"selected":""}>Over ${ln}${ln===mainL&&bookLine(p,mStat)!=null?"  ★ main line":""}  ·  L10 ${h.t}${ov?`  ·  ${fmtAm(ov.m.prices[ov.b])} ${srcShort[ov.b]}`:""}</option>`}).join("")}</select>
@@ -853,7 +873,7 @@ function gameView(g){
     <section><h3>Lines</h3><div class="boxw" style="margin-top:8px"><table class="oddsT"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}</tr></thead><tbody>
     ${oddsRows.map(([l,m])=>`<tr><td>${esc(l)}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
     <h3 style="margin-top:16px">Injury report</h3><div class="inj" style="padding:8px 0">${inj.length?inj.map(i=>`<div class="i">${injPill(i)}<span>${logo(i.team,14)} <b>${esc(i.team)}</b> ${esc(i.player)}</span></div>`).join(""):'<span class="pm">Nobody listed.</span>'}</div></section></div>
-  ${best8.length?`<section><h3>Best hit-rate props in this game</h3><div class="hot" style="margin-top:8px">${best8.slice(0,8).map(c=>`<div class="hotc"><div class="top"><button class="plink" data-player="${esc(c.p.id)}">${head(c.p,32)}<span class="nm pn">${esc(c.p.name)}</span></button></div>
+  ${best8.length?`<section><h3>Best hit-rate props in this game</h3><div class="hot" style="margin-top:8px">${best8.slice(0,8).map(c=>`<div class="hotc tap" data-player="${esc(c.p.id)}"><div class="top"><button class="plink" data-player="${esc(c.p.id)}">${head(c.p,32)}<span class="nm pn">${esc(c.p.name)}</span></button></div>
     <div class="row"><span class="prop">${c.m.side==="over"?"O":"U"} ${c.m.line} ${SL[c.m.stat]}</span>${spark(c.p,c.m.stat,c.m.line,c.m.side)}</div>
     <div class="row"><span class="hr p-good">${c.h.h}/${c.h.n}</span><span class="num">${fmtAm(c.m.prices[c.b])} <span class="pm">${srcShort[c.b]}</span></span>
     <button class="add ${inActive(c.m.key)?"on":""}" data-key="${esc(c.m.key)}" aria-label="Add to parlay">${inActive(c.m.key)?"✓":"+"}</button></div></div>`).join("")}</div></section>`:""}
@@ -881,7 +901,7 @@ document.addEventListener("click",e=>{                // alt-line table rows
   if(e.target.closest(".pc,button"))return;const r=e.target.closest("tr[data-mline]");if(r)setMLine(+r.dataset.mline)});
 document.addEventListener("change",e=>{if(e.target.dataset?.mlinesel!==undefined){setMLine(+e.target.value);$("#mLineSel")?.focus()}});
 document.addEventListener("click",e=>{
-  if(e.target.closest(".add,.pc"))return;            // price/add buttons inside a row keep their own action
+  if(e.target.closest(".add,.pc,input,select,label"))return; // buttons and inputs inside a card/row keep their own action
   const t=e.target.closest("[data-player],[data-game]");if(!t)return;
   openRoute(t.dataset.player?"player-"+t.dataset.player:"game-"+t.dataset.game);
 });
