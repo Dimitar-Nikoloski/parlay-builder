@@ -627,7 +627,10 @@ function quickPickOdds(raw){
   if(isNaN(t)||Math.abs(t)<100){qpMsg("Type American odds like +500 or -150.");return}
   const lo=amDecSafe(t-99),hi=amDecSafe(t+99),src=qpSrc,MAXLEGS=15;
   const prod=l=>l.reduce((x,c)=>x*c.dec,1);
-  const legs=pickLegs(qpCandidates(src),(c,l)=>l.length<MAXLEGS&&prod(l)*c.dec<=hi,l=>prod(l)>=lo||l.length>=MAXLEGS);
+  // 3-pointer props are streaky, so push them behind every other prop of similar likelihood
+  const TPM_PENALTY=0.15;
+  const cands=qpCandidates(src).map(c=>({...c,score:c.score-(c.m.stat==="tpm"?TPM_PENALTY:0)})).sort((a,b)=>b.score-a.score);
+  const legs=pickLegs(cands,(c,l)=>l.length<MAXLEGS&&prod(l)*c.dec<=hi,l=>prod(l)>=lo||l.length>=MAXLEGS);
   const got=prod(legs),ok=legs.length&&got>=lo&&got<=hi;
   const label=(t>0?"+":"")+t;
   if(!legs.length){qpMsg(`No legs at ${src==="any"?"any source":srcName(src)} fit ${label}.`);return}
