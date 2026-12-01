@@ -279,6 +279,8 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
 .h2ht.ov .v{color:var(--accent)}
 .tap{cursor:pointer}
 .hotc.tap:hover{border-color:var(--accent)}
+.btn.lotto{border:1px dashed var(--accent);color:var(--accent);background:transparent}
+.btn.lotto:hover{background:var(--accent);color:var(--accent-ink);border-style:solid}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -321,7 +323,7 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
   </div>
  </div>
   <div class="wrap target"><label for="activeSel">Adding picks to</label><select id="activeSel"></select><button class="btn sm" id="newP">+ New parlay</button>
-    <span class="qp"><span class="lbl">Quick pick</span><button class="btn sm primary" data-qp="5">Top 5 most likely</button><button class="btn sm primary" data-qp="10">Top 10 most likely</button>
+    <span class="qp"><span class="lbl">Quick pick</span><button class="btn sm primary" data-qp="5">Top 5 most likely</button><button class="btn sm primary" data-qp="10">Top 10 most likely</button><button class="btn sm lotto" data-lotto title="5 legs priced around +200 each">Lotto 5 · ~+200 legs</button>
       <span class="oddsbox"><input type="text" class="oddsIn" id="qpOdds" data-qpodds="h" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegs" data-qpodds="h" min="2" max="25" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn sm primary" data-qpgo="h">Build to these odds</button></span><span class="pm qpmsg" role="status"></span></span></div>
   <div class="wrap dockw">
     <button class="docktog" id="dockTog" aria-haspopup="dialog"><span id="dockSum">No legs yet</span><span class="chev" aria-hidden="true">Builder &amp; quick pick ⤢</span></button>
@@ -656,7 +658,7 @@ function builderView(){
   const pl=P(),r=priceParlay(pl),pr=parlays.map(priceParlay);
   return`<div class="hero"><div><div class="big" id="mtitle">Parlay builder</div><div class="facts"><span>Picks you tap anywhere on the site land in the parlay marked <b>Adding here</b>.</span></div></div></div>
   <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks tonight's player props most likely to hit, using each player's last 15 games and what the books' prices say.</p></div>
-    <div class="qprow"><button class="btn primary" data-qp="5">Top 5 most likely</button><button class="btn primary" data-qp="10">Top 10 most likely</button>
+    <div class="qprow"><button class="btn primary" data-qp="5">Top 5 most likely</button><button class="btn primary" data-qp="10">Top 10 most likely</button><button class="btn lotto" data-lotto title="5 legs priced around +200 each">Lotto 5 · ~+200 legs</button>
     <span class="oddsbox"><input type="text" class="oddsIn" id="qpOddsM" data-qpodds="m" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegsM" data-qpodds="m" min="2" max="25" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn primary" data-qpgo="m">Build to these odds</button></span></div>
     <p class="pm" style="margin:0">Type the parlay odds you want (for example +500) and, if you like, how many legs. The site builds the most likely parlay that pays within 99 of your odds, so +401 to +599. Leave legs empty and it uses about one leg per +100, so +500 gets 5 legs. <span class="qpmsg" role="status"></span></p>
     <div class="qprow">
@@ -707,7 +709,22 @@ function quickPick(n){
   const src=qpSrc,legs=pickLegs(qpCandidates(src),()=>true,l=>l.length>=n);
   addQuickParlay(`${n} most likely`+(src==="any"?"":` · ${srcShort[src]}`),legs,{asked:n,src});
 }
-/* American odds -> decimal, treating anything between -100 and +100 as even money */
+/* Lotto: 5 plus-money legs around +200 each, the ones the player has actually been clearing.
+   Starts with legs priced +150 to +260 and widens the band only if it can't find 5. */
+function quickLotto(){
+  const src=qpSrc,N=5;let legs=[];
+  for(const [lo,hi] of [[2.5,3.6],[2.2,4.0],[2.0,4.5]]){
+    const cands=qpCandidates(src,{minDec:lo,maxDec:hi,minMarket:0})
+      .map(c=>{const h=hits(c.p,c.m.stat,c.m.line,15,c.m.side),model=(h.h+1)/(h.n+2);
+        return{...c,score:model+0.3*(model-1/c.dec)}})   // how often he clears it, plus a bit of credit for beating the price
+      .sort((a,b)=>b.score-a.score);
+    legs=pickLegs(cands,()=>true,l=>l.length>=N);
+    if(legs.length>=N)break;
+  }
+  if(!legs.length){qpMsg(`No plus-money props at ${src==="any"?"any source":srcName(src)} for a lotto pick right now.`);return}
+  qpMsg("");
+  addQuickParlay("Lotto 5"+(src==="any"?"":` · ${srcShort[src]}`),legs,{asked:N,src,lotto:true});
+}/* American odds -> decimal, treating anything between -100 and +100 as even money */
 const amDecSafe=a=>a>=100?1+a/100:a<=-100?1+100/Math.abs(a):2;
 function qpMsg(t){document.querySelectorAll(".qpmsg").forEach(el=>el.textContent=t)}
 /* Exactly n legs whose combined price lands in [lo,hi]. Walks the most-likely list and takes each
@@ -940,6 +957,7 @@ document.addEventListener("click",e=>{
   if(t.id==="dockTog"){openRoute("parlay");return}
   if(t.id==="newP3"){newParlay();return}
   if(t.dataset.qp){quickPick(+t.dataset.qp);return}
+  if(t.dataset.lotto!==undefined){quickLotto();return}
   if(t.dataset.qpgo){runOddsPick(t.dataset.qpgo);return}
   if(t.dataset.clear){parlays[+t.dataset.clear].legs=[];save();renderAll();return}
   if(t.dataset.goto){document.querySelector(`[data-tab="${t.dataset.goto}"]`).click();return}
