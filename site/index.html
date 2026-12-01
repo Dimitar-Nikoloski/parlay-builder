@@ -44,6 +44,9 @@ nav .count{font-family:var(--mono);font-size:11px;margin-left:6px;opacity:.85}
 .target{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);padding-block:0 10px;flex-wrap:wrap}
 .target select{padding:5px 8px;font-size:12px}
 .btn.sm{padding:5px 10px;font-size:12px}
+.qpbox{background:var(--surface);border:1px solid var(--accent);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.qprow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.docktog .chev{font-size:12px;color:var(--accent);white-space:nowrap}
 .qp{display:flex;align-items:center;gap:6px;margin-left:auto}
 .dockw{padding-block:0 10px}
 .docktog{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;font:600 13px var(--body);background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;text-align:left}
@@ -221,10 +224,9 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
     </nav>
   </div>
   <div class="wrap target"><label for="activeSel">Adding picks to</label><select id="activeSel"></select><button class="btn sm" id="newP">+ New parlay</button>
-    <span class="qp"><label for="qpSrc">Quick pick at</label><select id="qpSrc"><option value="fd">FanDuel</option><option value="ks">Kalshi</option><option value="pm">Polymarket</option><option value="any">Any source</option></select><button class="btn sm" data-qp="5">5 legs</button><button class="btn sm" data-qp="10">10 legs</button></span></div>
+    <span class="qp"><span>Quick pick:</span><button class="btn sm primary" data-qp="5">⚡ 5 most likely to hit</button><button class="btn sm primary" data-qp="10">⚡ 10 most likely to hit</button></span></div>
   <div class="wrap dockw">
-    <button class="docktog" id="dockTog" aria-expanded="false" aria-controls="dock"><span id="dockSum">No legs yet</span><span class="chev" aria-hidden="true">▾</span></button>
-    <div class="dock" id="dock" hidden></div>
+    <button class="docktog" id="dockTog" aria-haspopup="dialog"><span id="dockSum">No legs yet</span><span class="chev" aria-hidden="true">Open builder ⤢</span></button>
   </div>
 </header>
 
@@ -281,7 +283,7 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
     <h2>Your parlays</h2>
     <p class="sub">Build as many parlays as you like. Each one is priced at every source that offers all of its legs, and the best payout is marked green. Sportsbooks price same-game legs differently, so treat those totals as an estimate.</p>
     <div class="controls">
-      <div class="ctl"><label class="lbl" for="stake">Stake per parlay ($)</label><input type="number" id="stake" value="10" min="0" step="1"></div>
+      <div class="ctl"><label class="lbl" for="stake">Stake per parlay ($)</label><input type="number" id="stake" data-stake value="10" min="0" step="1"></div>
       <button class="btn primary" id="newP2">+ New parlay</button>
     </div>
     <div class="cmp" id="cmp"></div>
@@ -370,7 +372,7 @@ function toggleKey(key,fallback){
 }
 function legInfo(l){
   const m=MK[l.key];
-  if(m)return{label:m.label,sub:m.sub,prices:m.prices,game:m.game,prob:modelProb(m),manual:false};
+  if(m)return{label:m.label,sub:m.sub,prices:m.prices,game:m.game,prob:modelProb(m),manual:false,pid:m.pid};
   return{label:l.label,sub:l.sub,prices:{},game:l.game,prob:l.prob??null,manual:true,odds:l.odds};
 }
 function priceBtn(m,s){const v=m?.prices[s];if(v==null)return`<span class="na">–</span>`;
@@ -492,7 +494,7 @@ function renderTeams(){
 
 /* ---------- parlays ---------- */
 function priceParlay(pl){
-  const legs=pl.legs.map(legInfo),stake=+$("#stake").value||0;
+  const legs=pl.legs.map(legInfo),stake=stakeAmt;
   const per={};
   for(const s of SRC){let dec=1,miss=0;for(const l of legs){const v=l.manual?null:l.prices[s];if(v==null){miss++;continue}dec*=amToDec(v)}
     per[s]={dec:miss||!legs.length?null:dec,miss}}
@@ -515,49 +517,56 @@ function renderSlip(){
     return`<div class="cmpc"><span class="lbl">${esc(p.name)} · ${p.legs.length} legs</span><span class="tot ${b?"best":""}">${b?decToAm(r.per[b].dec):"–"}</span>
     <span class="pm">${b?`Best at ${esc(srcName(b))} · $${(r.stake*r.per[b].dec).toFixed(2)} payout`:"No single source has every leg"}</span>
     <span class="pm">${r.model!=null?`Model hit chance ${(r.model*100).toFixed(1)}%`:""}</span></div>`}).join(""):"";
-  $("#plist").innerHTML=parlays.map((p,i)=>{const r=pr[i];
-    const head=`<div class="phead"><input type="text" id="pname-${i}" data-pname="${i}" value="${esc(p.name)}" aria-label="Parlay name">
+  $("#plist").innerHTML=parlays.map((p,i)=>parlayCard(p,i,pr[i],"")).join("");
+}
+function parlayCard(p,i,r,pref){
+    const top=`<div class="phead"><input type="text" id="${pref}pname-${i}" data-pname="${i}" value="${esc(p.name)}" aria-label="Parlay name">
       <span class="sp"></span>${i===active?'<span class="pill p-q">Adding here</span>':`<button class="btn" data-activate="${i}">Add picks here</button>`}
-      <button class="btn" data-dup="${i}">Duplicate</button><button class="btn" data-delp="${i}">Delete</button></div>`;
-    if(!p.legs.length)return`<div class="pcard ${i===active?"active":""}">${head}<div class="empty">No legs yet. Make this the active parlay, then tap prices on the Slate, Odds screen or Prop lab.</div></div>`;
-    const rows=r.legs.map((l,j)=>{const b=l.manual?null:best({prices:l.prices});
-      return`<tr><td><div class="t">${esc(l.label)}</div><div class="d">${esc(l.sub||"")}${l.prob!=null?` · model ${Math.round(l.prob*100)}%`:""}</div></td>
-      ${SRC.map(s=>l.manual?`<td>${s==="dk"?`<input class="manual" type="text" id="man-${i}-${j}" data-man="${i}|${j}" value="${esc(l.odds||"")}" aria-label="Your odds">`:'<span class="na">–</span>'}</td>`
+      <button class="btn" data-dup="${i}">Duplicate</button>${p.legs.length?`<button class="btn" data-clear="${i}">Clear</button>`:""}<button class="btn" data-delp="${i}">Delete</button></div>`;
+    if(!p.legs.length)return`<div class="pcard ${i===active?"active":""}">${top}<div class="empty">No legs yet. Tap any price or + on the Slate, Odds screen, Prop lab or a player page, or use Quick pick.</div></div>`;
+    const rows=r.legs.map((l,j)=>{const b=l.manual?null:best({prices:l.prices}),lp=l.pid&&D.players.find(x=>x.id===l.pid);
+      return`<tr><td>${lp?`<button class="plink" data-player="${esc(lp.id)}">${head(lp,30)}<span><span class="t pn">${esc(l.label)}</span><br><span class="d">${esc(l.sub||"")}</span></span></button>`:`<div class="t">${esc(l.label)}</div><div class="d">${esc(l.sub||"")}</div>`}</td>
+      <td>${l.prob!=null?`<span class="hr ${hrCls(l.prob)}" title="Chance to hit, from recent games">${Math.round(l.prob*100)}%</span>`:'<span class="na">–</span>'}</td>
+      ${SRC.map(s=>l.manual?`<td>${s==="dk"?`<input class="manual" type="text" id="${pref}man-${i}-${j}" data-man="${i}|${j}" value="${esc(l.odds||"")}" aria-label="Your odds">`:'<span class="na">–</span>'}</td>`
         :`<td class="cell ${b===s&&Object.keys(l.prices).length>1?"best":""}">${l.prices[s]!=null?fmtAm(l.prices[s]):'<span class="na">–</span>'}</td>`).join("")}
       <td><button class="x" data-rm="${i}|${j}" aria-label="Remove leg">×</button></td></tr>`}).join("");
-    const foot=`<tr><td>Parlay price<div class="d">$${r.stake} stake</div></td>${SRC.map(s=>{const x=r.per[s];
+    const foot=`<tr><td>Parlay price<div class="d">$${r.stake} stake</div></td><td>${r.model!=null?`<span class="hr ${hrCls(r.model)}">${(r.model*100).toFixed(1)}%</span>`:""}</td>${SRC.map(s=>{const x=r.per[s];
       return`<td>${x.dec?`<div class="tot ${r.bestS===s?"best":""}">${decToAm(x.dec)}</div><div class="pay">$${(r.stake*x.dec).toFixed(2)}</div>`:`<span class="pm">${x.miss} leg${x.miss===1?"":"s"} not offered</span>`}</td>`}).join("")}<td></td></tr>`;
-    return`<div class="pcard ${i===active?"active":""}">${head}<div style="overflow-x:auto"><table class="ptable"><thead><tr><th>Leg</th>${SRC.map(s=>`<th>${esc(srcName(s))}</th>`).join("")}<th></th></tr></thead>
+    return`<div class="pcard ${i===active?"active":""}">${top}<div style="overflow-x:auto"><table class="ptable"><thead><tr><th>Leg</th><th>Hit chance</th>${SRC.map(s=>`<th>${esc(srcName(s))}</th>`).join("")}<th></th></tr></thead>
       <tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>
       <div class="pfoot"><span>Best price per leg, mixed across sources: <b class="num">${r.mix?decToAm(r.mix):"–"}</b></span>
-      <span>Model hit chance: <b class="num">${r.model!=null?(r.model*100).toFixed(1)+"%":"–"}</b>${r.model!=null&&r.bestS?` vs ${(100/r.per[r.bestS].dec).toFixed(1)}% implied`:""}</span>
-      ${r.sgp?'<span class="warnbox">Same-game legs: books reprice these as a same-game parlay, usually shorter than shown.</span>':""}</div></div>`}).join("");
+      <span>Chance all legs hit: <b class="num">${r.model!=null?(r.model*100).toFixed(1)+"%":"–"}</b>${r.model!=null&&r.bestS?` vs ${(100/r.per[r.bestS].dec).toFixed(1)}% the price implies`:""}</span>
+      ${p.asked&&p.legs.length<p.asked?`<span class="warnbox">Only ${p.legs.length} of ${p.asked} legs qualified at ${esc(p.src==="any"?"any source":srcName(p.src))}.</span>`:""}
+      ${r.sgp?'<span class="warnbox">Same-game legs: books reprice these as a same-game parlay, usually shorter than shown.</span>':""}</div></div>`;
 }
 
-/* ---------- legs dropdown under the header ---------- */
-let dockOpen=false;try{dockOpen=localStorage.getItem("pb-dock")==="1"}catch(_){}
+/* ---------- parlay bar under the header + pop-out builder (#parlay) ---------- */
+let stakeAmt=10,qpSrc="fd";
+try{stakeAmt=+localStorage.getItem("pb-stake")||10;qpSrc=localStorage.getItem("pb-qpsrc")||"fd"}catch(_){}
+document.querySelectorAll("[data-stake]").forEach(el=>el.value=stakeAmt);
+function setStake(v){stakeAmt=Math.max(0,+v||0);try{localStorage.setItem("pb-stake",stakeAmt)}catch(_){}
+  document.querySelectorAll("[data-stake]").forEach(el=>{if(el!==document.activeElement)el.value=stakeAmt});renderSlip();renderDock();
+  if(location.hash==="#parlay")renderRoute()}
 function renderDock(){
   const pl=P(),r=priceParlay(pl),b=r.bestS;
   $("#dockSum").textContent=pl.legs.length
     ?`${pl.name}: ${pl.legs.length} leg${pl.legs.length===1?"":"s"}`+(b?` · ${decToAm(r.per[b].dec)} at ${srcName(b)} · $${(r.stake*r.per[b].dec).toFixed(2)} on $${r.stake}`:r.mix?` · ${decToAm(r.mix)} (no single source has every leg)`:"")
     :`${pl.name}: no legs yet. Tap a price or + to add one, or use Quick pick.`;
-  if(pl.asked&&pl.legs.length<pl.asked)$("#dockSum").textContent+=` · only ${pl.legs.length} of ${pl.asked} legs qualified`;
-  $("#dockTog").setAttribute("aria-expanded",dockOpen);$("#dock").hidden=!dockOpen;
-  if(!dockOpen)return;
-  $("#dock").innerHTML=pl.legs.length?r.legs.map((l,j)=>{const bs=l.manual?null:(b&&l.prices[b]!=null?b:best({prices:l.prices}));
-    const price=l.manual?(l.odds||"–"):bs?`${fmtAm(l.prices[bs])} <span class="pm">${srcShort[bs]}</span>`:"–";
-    return`<div class="dleg"><div><div class="t">${esc(l.label)}</div><div class="d">${esc(l.sub||"")}</div></div>
-      <span class="hrc">${l.prob!=null?`<span class="hr ${hrCls(l.prob)}" title="Model hit chance">${Math.round(l.prob*100)}%</span>`:""}</span>
-      <span class="num">${price}</span><button class="x" data-rm="${active}|${j}" aria-label="Remove leg">×</button></div>`}).join("")+
-    `<div class="dfoot"><span>Best book: <b class="num">${b?`${decToAm(r.per[b].dec)} ${esc(srcName(b))}`:"–"}</b></span>
-      <span>Model hit chance: <b class="num">${r.model!=null?(r.model*100).toFixed(1)+"%":"–"}</b></span>
-      <span class="sp"></span><button class="btn sm" data-goto="slip">Compare all sources</button><button class="btn sm" data-clear="${active}">Clear</button></div>`
-    :`<div class="empty">No legs yet. Tap any price or + on the Slate, Odds screen or Prop lab, or hit Quick pick.</div>`;
+}
+function builderView(){
+  const pl=P(),r=priceParlay(pl),pr=parlays.map(priceParlay);
+  return`<div class="hero"><div><div class="big" id="mtitle">Parlay builder</div><div class="facts"><span>Picks you tap anywhere on the site land in the parlay marked <b>Adding here</b>.</span></div></div></div>
+  <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks tonight's player props most likely to hit, using each player's last 15 games and what the books' prices say.</p></div>
+    <div class="qprow"><button class="btn primary" data-qp="5">⚡ 5 most likely to hit</button><button class="btn primary" data-qp="10">⚡ 10 most likely to hit</button>
+    <label class="pm" for="qpSrcM">Every leg bettable at</label><select id="qpSrcM" data-qpsrc>${[["fd","FanDuel"],["ks","Kalshi"],["pm","Polymarket"],["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${l}</option>`).join("")}</select></div></section>
+  <section><div class="controls" style="margin:0 0 10px"><div class="ctl"><span class="lbl">Your parlays</span><div class="chips">${parlays.map((p,i)=>`<button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button>`).join("")}<button class="chip" id="newP3">+ New parlay</button></div></div>
+    <div class="ctl"><label class="lbl" for="stakeM">Stake ($)</label><input type="number" id="stakeM" data-stake min="0" step="1" value="${stakeAmt}" style="width:100px"></div></div>
+    ${parlayCard(pl,active,r,"m-")}</section>`;
 }
 
 /* ---------- quick pick: the N props most likely to hit ---------- */
 function quickPick(n){
-  const src=$("#qpSrc").value,cands=[];
+  const src=qpSrc,cands=[];
   for(const m of D.markets){
     if(m.type!=="prop"||!m.pid)continue;
     if(src!=="any"&&m.prices[src]==null)continue;    // every leg must be bettable at the chosen source
@@ -582,11 +591,9 @@ function quickPick(n){
     }
     if(legs.length>=n)break;
   }
-  if(!legs.length){$("#dockSum").textContent=`No props at ${src==="any"?"any source":srcName(src)} qualify for a quick pick right now.`;return}
-  const base=`Quick pick ${n}`+(src==="any"?"":` ${srcShort[src]}`);
-  parlays.push({name:base+(parlays.some(p=>p.name.startsWith(base))?` (${parlays.length+1})`:""),legs,asked:n});
-  active=parlays.length-1;dockOpen=true;try{localStorage.setItem("pb-dock","1")}catch(_){}
-  save();renderAll();
+  const base=`${n} most likely`+(src==="any"?"":` · ${srcShort[src]}`);
+  parlays.push({name:base+(parlays.some(p=>p.name.startsWith(base))?` (${parlays.length+1})`:""),legs,asked:n,src});
+  active=parlays.length-1;save();renderAll();openRoute("parlay");
 }
 
 /* ---------- pictures ---------- */
@@ -690,6 +697,7 @@ function renderRoute(){
   let html=null;
   if(kind==="player"){const p=D.players.find(x=>x.id===id);if(p)html=playerView(p)}
   if(kind==="game"){const g=D.games.find(x=>x.id===id);if(g)html=gameView(g)}
+  if(kind==="parlay")html=builderView();
   const m=$("#modal");
   if(html==null){if(!m.hidden){m.hidden=true;document.body.style.overflow=""}return}
   const wasHidden=m.hidden,keep=wasHidden?0:m.scrollTop;
@@ -730,7 +738,8 @@ document.addEventListener("click",e=>{
   if(t.id==="mclose"){closeModal();return}
   if(t.id==="mback"){history.back();return}
   if(t.dataset.mstat){mStat=t.dataset.mstat;renderRoute();return}
-  if(t.id==="dockTog"){dockOpen=!dockOpen;try{localStorage.setItem("pb-dock",dockOpen?"1":"0")}catch(_){}renderDock();return}
+  if(t.id==="dockTog"){openRoute("parlay");return}
+  if(t.id==="newP3"){newParlay();return}
   if(t.dataset.qp){quickPick(+t.dataset.qp);return}
   if(t.dataset.clear){parlays[+t.dataset.clear].legs=[];save();renderAll();return}
   if(t.dataset.goto){document.querySelector(`[data-tab="${t.dataset.goto}"]`).click();return}
@@ -745,10 +754,11 @@ document.addEventListener("change",e=>{const t=e.target;
   if(t.id==="activeSel"){active=+t.value;save();renderAll();return}
   if(["gameSel","minHit","side","onlyPriced"].includes(t.id))renderProps();
   if(["oGame","oStat","oMin"].includes(t.id)){oLimit=150;renderOdds()}
-  if(t.id==="stake")renderSlip();});
+  if(t.dataset.qpsrc!==undefined){qpSrc=t.value;try{localStorage.setItem("pb-qpsrc",qpSrc)}catch(_){}return}
+});
+document.addEventListener("input",e=>{if(e.target.dataset.stake!==undefined)setStake(e.target.value)});
 $("#q").addEventListener("input",renderProps);
 $("#oQ").addEventListener("input",()=>{oLimit=150;renderOdds()});
-$("#stake").addEventListener("input",renderSlip);
 
 /* ---------- loading + auto-refresh ---------- */
 const REFRESH_MS=2*60*1000;
