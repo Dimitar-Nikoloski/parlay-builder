@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Parlay Board NBA</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: sticky scoreboard header + tabbed panels (Slate / Odds screen / Prop lab / Teams / Parlays) */
+:root{
+  --bg:#f3f4f7; --surface:#ffffff; --surface-2:#eceef3; --line:#d9dce5;
+  --fg:#161a24; --muted:#5d6475; --accent:#e0601c; --accent-ink:#fff;
+  --good:#1e8a4c; --good-bg:#dff3e6; --warn:#b07a00; --warn-bg:#fbefcf; --bad:#c43a3a; --bad-bg:#f8e0e0;
+  --bar-under:#c4c9d6;
+  --display:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;
+  --body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f1218; --surface:#171b24; --surface-2:#1f2430; --line:#2b3140;
+  --fg:#e8eaf0; --muted:#9aa1b2; --accent:#ff7a33; --accent-ink:#1a0d05;
+  --good:#4fd18a; --good-bg:#16301f; --warn:#f0bf4c; --warn-bg:#352b12; --bad:#ff7676; --bad-bg:#3a1a1c; --bar-under:#3a4152; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1218; --surface:#171b24; --surface-2:#1f2430; --line:#2b3140;
+  --fg:#e8eaf0; --muted:#9aa1b2; --accent:#ff7a33; --accent-ink:#1a0d05;
+  --good:#4fd18a; --good-bg:#16301f; --warn:#f0bf4c; --warn-bg:#352b12; --bad:#ff7676; --bad-bg:#3a1a1c; --bar-under:#3a4152; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--body);font-size:14px;line-height:1.45}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--surface)}
+.wrap{max-width:1280px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--surface);border-bottom:1px solid var(--line)}
+.hd{display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px;padding-block:12px}
+.brand{font-family:var(--display);font-weight:800;font-size:28px;letter-spacing:.02em;text-transform:uppercase;line-height:1}
+.brand b{color:var(--accent)}
+.meta{color:var(--muted);font-size:12px}
+nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+nav button{font:600 13px var(--body);border:1px solid var(--line);background:var(--surface-2);color:var(--fg);padding:8px 13px;border-radius:999px;cursor:pointer}
+nav button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+nav .count{font-family:var(--mono);font-size:11px;margin-left:6px;opacity:.85}
+.target{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);padding-block:0 10px;flex-wrap:wrap}
+.target select{padding:5px 8px;font-size:12px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{padding-block:20px 48px}
+h2{font-family:var(--display);font-weight:700;font-size:22px;text-transform:uppercase;letter-spacing:.03em;margin:0 0 4px;text-wrap:balance}
+h3{font-family:var(--display);font-weight:700;font-size:18px;text-transform:uppercase;letter-spacing:.03em;margin:0}
+.sub{color:var(--muted);margin:0 0 14px;max-width:75ch}
+section+section{margin-top:28px}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.lbl{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600}
+.srcs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.src{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:var(--surface);display:flex;gap:6px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good)}.dot.off{background:var(--bad)}
+
+/* Hot list */
+.hot{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.hotc{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.hotc .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.hotc .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hotc .prop{font-family:var(--display);font-size:20px;font-weight:700}
+.hotc .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+
+/* Games */
+.games{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:14px}
+@media (max-width:460px){.games{grid-template-columns:1fr}}
+.game{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.gh{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:var(--surface-2);font-size:12px;color:var(--muted);gap:8px}
+.teams2{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line)}
+.tside{padding:10px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.tside+.tside{border-left:1px solid var(--line)}
+.tside .abbr{font-family:var(--display);font-weight:800;font-size:26px;line-height:1}
+.tside .nm{font-size:12px;color:var(--muted)}
+.tside .st{font-size:11px;color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 10px}
+.tside .st b{color:var(--fg);font-weight:600}
+.oddsT{width:100%;border-collapse:collapse;min-width:0}
+.oddsT th,.oddsT td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:center;font-size:12px;white-space:nowrap}
+.oddsT th{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-weight:600;background:none;position:static;cursor:default}
+.oddsT td:first-child,.oddsT th:first-child{text-align:left;padding-left:14px}
+.pc{font:600 12px var(--mono);border:1px solid transparent;background:none;color:var(--fg);border-radius:5px;padding:4px 6px;cursor:pointer;min-width:52px}
+.pc:hover{border-color:var(--accent)}
+.pc.best{background:var(--good-bg);color:var(--good)}
+.pc.on{background:var(--accent);color:var(--accent-ink)}
+.na{color:var(--muted);font-family:var(--mono);font-size:12px}
+.move{font-size:11px;color:var(--muted);padding:8px 14px;border-bottom:1px solid var(--line)}
+.inj{padding:10px 14px;font-size:12px;display:flex;flex-direction:column;gap:4px}
+.inj .i{display:flex;gap:6px;align-items:baseline}
+.pill{display:inline-block;font:600 10px var(--body);text-transform:uppercase;letter-spacing:.05em;padding:2px 6px;border-radius:4px;white-space:nowrap}
+.p-out{background:var(--bad-bg);color:var(--bad)} .p-q{background:var(--warn-bg);color:var(--warn)} .p-good{background:var(--good-bg);color:var(--good)} .p-mid{background:var(--surface-2);color:var(--muted)}
+
+/* Controls */
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:12px}
+.ctl{display:flex;flex-direction:column;gap:4px}
+select,input[type=text],input[type=number],input[type=search]{font:500 13px var(--body);background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{font:600 12px var(--body);background:var(--surface);color:var(--fg);border:0;border-right:1px solid var(--line);padding:8px 11px;cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--fg);color:var(--bg)}
+.btn{font:600 13px var(--body);border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:8px 12px;cursor:pointer}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+
+/* Tables */
+.tblw{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+table.data{border-collapse:collapse;width:100%;min-width:980px}
+.data th,.data td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+.data th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;background:var(--surface-2);position:sticky;top:0;cursor:pointer;user-select:none}
+.data th.sorted{color:var(--accent)}
+.data td:first-child,.data th:first-child{text-align:left}
+.data tr:hover td{background:var(--surface-2)}
+.data td.c,.data th.c{text-align:center}
+.pn{font-weight:600}.pm{font-size:11px;color:var(--muted)}
+.lineIn{width:64px;text-align:right;font-family:var(--mono);padding:5px 6px}
+.hr{display:inline-block;min-width:46px;text-align:center;padding:2px 6px;border-radius:5px;font-family:var(--mono);font-size:12px;font-weight:600}
+.add{font:700 16px var(--body);width:30px;height:30px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--fg);cursor:pointer;line-height:1}
+.add:hover{border-color:var(--accent);color:var(--accent)}
+.add.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.delta-up{color:var(--good)}.delta-dn{color:var(--bad)}
+.more{text-align:center;padding:12px}
+
+/* Parlays */
+.plist{display:flex;flex-direction:column;gap:16px}
+.pcard{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.pcard.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.phead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px;background:var(--surface-2)}
+.phead input{font:700 18px var(--display);text-transform:uppercase;letter-spacing:.03em;background:transparent;border:1px solid transparent;color:var(--fg);padding:4px 6px;border-radius:6px;width:min(260px,100%)}
+.phead input:hover,.phead input:focus{border-color:var(--line);background:var(--surface)}
+.phead .sp{flex:1}
+.ptable{width:100%;border-collapse:collapse;min-width:720px}
+.ptable th,.ptable td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
+.ptable th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}
+.ptable td:first-child,.ptable th:first-child{text-align:left;padding-left:16px;white-space:normal;min-width:220px}
+.ptable tfoot td{background:var(--surface-2);font-weight:600}
+.ptable .t{font-weight:600}.ptable .d{font-size:12px;color:var(--muted)}
+.cell{font:600 13px var(--mono)}
+.cell.best{color:var(--good)}
+.tot{font:800 22px var(--display);line-height:1}
+.tot.best{color:var(--good)}
+.pay{font:500 11px var(--mono);color:var(--muted)}
+.x{border:0;background:none;color:var(--muted);font-size:18px;cursor:pointer;padding:4px 8px}
+.x:hover{color:var(--bad)}
+.manual{width:70px;text-align:right;font-family:var(--mono);padding:4px 6px}
+.pfoot{display:flex;flex-wrap:wrap;gap:8px 24px;padding:12px 16px;font-size:12px;color:var(--muted);align-items:center}
+.pfoot b{color:var(--fg)}
+.empty{color:var(--muted);padding:20px 16px;text-align:center}
+.warnbox{background:var(--warn-bg);color:var(--fg);border-radius:8px;padding:8px 12px;font-size:12px}
+.cmp{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-bottom:18px}
+.cmpc{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:4px}
+footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.spark{display:block}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap hd">
+    <div>
+      <div class="brand">Parlay <b>Board</b></div>
+      <div class="meta" id="meta">Loading slate…</div>
+    </div>
+    <nav role="tablist">
+      <button role="tab" aria-selected="true" data-tab="slate">Slate</button>
+      <button role="tab" aria-selected="false" data-tab="odds">Odds screen</button>
+      <button role="tab" aria-selected="false" data-tab="props">Prop lab</button>
+      <button role="tab" aria-selected="false" data-tab="teams">Teams</button>
+      <button role="tab" aria-selected="false" data-tab="slip">Parlays<span class="count" id="legCount">0</span></button>
+    </nav>
+  </div>
+  <div class="wrap target"><label for="activeSel">Adding picks to</label><select id="activeSel"></select><button class="btn" id="newP" style="padding:5px 10px;font-size:12px">+ New parlay</button><span id="activeInfo"></span></div>
+</header>
+
+<main class="wrap">
+  <div id="p-slate">
+    <div class="srcs" id="srcs"></div>
+    <section>
+      <h2>Best hit rates tonight</h2>
+      <p class="sub">Props the player cleared in at least 8 of his last 10 games, at a line a book or exchange is actually offering. The price shown is the best one available.</p>
+      <div class="hot" id="hot"></div>
+    </section>
+    <section>
+      <h2>Games &amp; lines</h2>
+      <p class="sub">Main lines side by side. Green is the best price for that bet. Tap any price to add the bet to your active parlay.</p>
+      <div class="games" id="games"></div>
+    </section>
+  </div>
+
+  <div id="p-odds" hidden>
+    <h2>Odds screen</h2>
+    <p class="sub">Every market we pulled, with each source's price at the same line. Exchanges (Polymarket, Kalshi) show the ask price converted to American odds, before fees.</p>
+    <div class="controls">
+      <div class="ctl"><span class="lbl">Market</span><div class="seg" id="typeSeg"></div></div>
+      <div class="ctl"><label class="lbl" for="oGame">Game</label><select id="oGame"><option value="">All games</option></select></div>
+      <div class="ctl"><label class="lbl" for="oStat">Stat</label><select id="oStat"><option value="">All stats</option></select></div>
+      <div class="ctl"><label class="lbl" for="oQ">Search</label><input type="search" id="oQ" placeholder="Player or team"></div>
+      <div class="ctl"><label class="lbl" for="oMin">Sources</label><select id="oMin"><option value="1">Any</option><option value="2" selected>2+ pricing it</option><option value="3">3+ pricing it</option></select></div>
+    </div>
+    <div class="tblw"><table class="data" id="otab"><thead></thead><tbody></tbody></table></div>
+    <div class="more" id="omore"></div>
+  </div>
+
+  <div id="p-props" hidden>
+    <h2>Prop lab</h2>
+    <p class="sub">Rotation players (18+ minutes) on tonight's slate. The line starts at the most common line the books are offering; type any line to recheck the hit rates. Bars show the last 10 games, newest on the right; orange cleared the line.</p>
+    <div class="controls">
+      <div class="ctl"><span class="lbl">Stat</span><div class="seg" id="statSeg"></div></div>
+      <div class="ctl"><label class="lbl" for="gameSel">Game</label><select id="gameSel"><option value="">All games</option></select></div>
+      <div class="ctl"><label class="lbl" for="q">Player</label><input type="search" id="q" placeholder="Search name"></div>
+      <div class="ctl"><label class="lbl" for="minHit">Min L10 hit rate</label><select id="minHit"><option value="0">Any</option><option value="0.6">60%+</option><option value="0.7">70%+</option><option value="0.8">80%+</option><option value="0.9">90%+</option></select></div>
+      <div class="ctl"><label class="lbl" for="side">Side</label><select id="side"><option value="over">Over</option><option value="under">Under</option></select></div>
+      <div class="ctl"><label class="lbl" for="onlyPriced">Lines</label><select id="onlyPriced"><option value="0">All players</option><option value="1">Only priced props</option></select></div>
+    </div>
+    <div class="tblw"><table class="data" id="ptab"><thead></thead><tbody></tbody></table></div>
+  </div>
+
+  <div id="p-teams" hidden>
+    <h2>Team ratings</h2>
+    <p class="sub">All 30 teams, season to date. Defensive rank is points allowed per game (1 = stingiest).</p>
+    <div class="tblw"><table class="data" id="ttab"><thead></thead><tbody></tbody></table></div>
+  </div>
+
+  <div id="p-slip" hidden>
+    <h2>Your parlays</h2>
+    <p class="sub">Build as many parlays as you like. Each one is priced at every source that offers all of its legs, and the best payout is marked green. Sportsbooks price same-game legs differently, so treat those totals as an estimate.</p>
+    <div class="controls">
+      <div class="ctl"><label class="lbl" for="stake">Stake per parlay ($)</label><input type="number" id="stake" value="10" min="0" step="1"></div>
+      <button class="btn primary" id="newP2">+ New parlay</button>
+    </div>
+    <div class="cmp" id="cmp"></div>
+    <div class="plist" id="plist"></div>
+  </div>
+</main>
+
+<footer class="wrap">
+  <div id="src"></div>
+  <div>Exchange prices are the cost of a "Yes" contract and don't include fees; Kalshi and Polymarket don't sell parlays the same way books do, so their parlay price is the combined fair price of the legs. Hard Rock Bet blocks automated access, so it isn't included.</div>
+  <div>Recent hit rates describe the past, not the next game. Bet only what you can afford to lose. Problem gambling help: 1-800-GAMBLER.</div>
+</footer>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const STATS=[["pts","PTS"],["reb","REB"],["ast","AST"],["tpm","3PM"],["pra","P+R+A"],["pr","P+R"],["pa","P+A"],["ra","R+A"],["stl","STL"],["blk","BLK"]];
+const SL=Object.fromEntries(STATS);
+const SRC=["dk","fd","pm","ks"];
+let D,MK={},PROPIDX={},stat="pts",sortKey="h10",sortDir=-1,lines={},tSort="w",tDir=-1,oType="all",oLimit=150;
+let parlays=[],active=0;
+try{const s=JSON.parse(localStorage.getItem("pb-parlays")||"null");if(s&&s.parlays){parlays=s.parlays;active=s.active||0}}catch(e){}
+if(!parlays.length)parlays=[{name:"Parlay 1",legs:[]}];
+const save=()=>{try{localStorage.setItem("pb-parlays",JSON.stringify({parlays,active}))}catch(e){}};
+const P=()=>parlays[Math.min(active,parlays.length-1)];
+
+/* ---------- math ---------- */
+function val(o,s){const p=+o.pts||0,r=+o.reb||0,a=+o.ast||0;
+  switch(s){case"pra":return p+r+a;case"pr":return p+r;case"pa":return p+a;case"ra":return r+a;default:return +o[s]||0}}
+const amToDec=a=>{a=+String(a).replace("+","");if(!a||isNaN(a))return null;return a>0?1+a/100:1+100/Math.abs(a)};
+const decToAm=d=>!d?"–":d>=2?"+"+Math.round((d-1)*100):"-"+Math.round(100/(d-1));
+const fmtAm=a=>a==null?"–":(a>0?"+":"")+a;
+const f1=x=>x==null?"–":(+x).toFixed(1);
+const hrCls=r=>r==null?"p-mid":r>=.8?"p-good":r>=.6?"p-q":r<.4?"p-out":"p-mid";
+function best(m){let b=null;for(const s of SRC){const v=m.prices[s];if(v!=null&&(b==null||amToDec(v)>amToDec(m.prices[b])))b=s}return b}
+const srcName=s=>D.sources?.[s]?.name||s;
+const srcShort={dk:"DK",fd:"FD",pm:"Poly",ks:"Kalshi"};
+
+/* ---------- player helpers ---------- */
+const defLine=avg=>Math.max(0.5,Math.round(avg)-0.5);
+function bookLine(p,s){ // most common line offered for this player/stat
+  const ms=(PROPIDX[p.id+"|"+s]||[]).filter(m=>m.side==="over");
+  if(!ms.length)return null;
+  const score=m=>Object.keys(m.prices).length*10-Math.abs(m.line-val(p,s));
+  return ms.slice().sort((a,b)=>score(b)-score(a))[0].line;
+}
+const lineFor=(p,s)=>lines[p.id+"|"+s]??bookLine(p,s)??defLine(val(p,s));
+function hits(p,s,line,n,side){const L=(p.log||[]).slice(0,n);if(!L.length)return{h:0,n:0,r:null};
+  const h=L.filter(g=>side==="under"?val(g,s)<line:val(g,s)>line).length;return{h,n:L.length,r:h/L.length}}
+const avgN=(p,s,n)=>{const L=(p.log||[]).slice(0,n);return L.length?L.reduce((t,g)=>t+val(g,s),0)/L.length:null};
+const gameOf=t=>D.games.find(g=>g.away.abbr===t||g.home.abbr===t);
+const oppOf=t=>{const g=gameOf(t);if(!g)return null;return g.away.abbr===t?{opp:g.home.abbr,at:"@",g}:{opp:g.away.abbr,at:"vs",g}};
+const injOf=name=>D.injuries.find(i=>i.player===name);
+const injPill=i=>!i?"":`<span class="pill ${/out/i.test(i.status)?"p-out":"p-q"}" title="${esc(i.detail)}">${esc(i.status)}</span>`;
+const fmtTime=d=>new Date(d).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+const propKey=(p,s,side,line)=>`prop|${normName(p.name)}|${s}|${side}|${+line}`;
+const PUNCT=new RegExp("[.'"+String.fromCharCode(0x2019)+"]","g");
+function normName(n){return n.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(PUNCT,"").trim().replace(/\s+(jr|sr|ii|iii|iv)$/,"").replace(/\s+/g," ")}
+function modelProb(m){ // hit-rate model for a prop market
+  if(m.type!=="prop"||!m.pid)return null;const p=D.players.find(x=>x.id===m.pid);if(!p||!p.log)return null;
+  const h=hits(p,m.stat,m.line,10,m.side);return h.n?(h.h+1)/(h.n+2):null}
+
+function spark(p,s,line,side){
+  const L=(p.log||[]).slice(0,10).reverse();if(!L.length)return"";
+  const vs=L.map(g=>val(g,s)),mx=Math.max(line*1.6,...vs,1),W=120,H=28,bw=W/10-2;
+  let out=`<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Last ${L.length} games">`;
+  vs.forEach((v,i)=>{const h=Math.max(2,v/mx*(H-2)),ok=side==="under"?v<line:v>line;
+    out+=`<rect x="${i*(bw+2)}" y="${H-h}" width="${bw}" height="${h}" rx="1.5" fill="var(${ok?"--accent":"--bar-under"})"><title>${esc(L[i].d)} ${esc(L[i].at)} ${esc(L[i].opp)}: ${v}</title></rect>`});
+  const ly=H-line/mx*(H-2);out+=`<line x1="0" x2="${W}" y1="${ly}" y2="${ly}" stroke="var(--fg)" stroke-width="1" stroke-dasharray="3 2" opacity=".55"/>`;
+  return out+"</svg>";
+}
+
+/* ---------- legs ---------- */
+const inActive=k=>P().legs.some(l=>l.key===k);
+function toggleKey(key,fallback){
+  const L=P().legs;const i=L.findIndex(l=>l.key===key);
+  if(i>=0)L.splice(i,1);else if(MK[key])L.push({key});else if(fallback)L.push(fallback);
+  save();renderAll();
+}
+function legInfo(l){
+  const m=MK[l.key];
+  if(m)return{label:m.label,sub:m.sub,prices:m.prices,game:m.game,prob:modelProb(m),manual:false};
+  return{label:l.label,sub:l.sub,prices:{},game:l.game,prob:l.prob??null,manual:true,odds:l.odds};
+}
+function priceBtn(m,s){const v=m?.prices[s];if(v==null)return`<span class="na">–</span>`;
+  const b=best(m)===s&&Object.keys(m.prices).length>1;
+  return`<button class="pc ${inActive(m.key)?"on":b?"best":""}" data-key="${esc(m.key)}" title="${esc(srcName(s))}: ${esc(m.label)}">${fmtAm(v)}</button>`}
+
+/* ---------- slate ---------- */
+function renderSources(){
+  $("#srcs").innerHTML=Object.entries(D.sources||{}).map(([k,s])=>{const n=D.markets.filter(m=>m.prices[k]!=null).length;
+    return`<span class="src"><span class="dot ${s.ok?"":"off"}"></span><b>${esc(s.name)}</b> ${s.ok?`<span class="pm">${n.toLocaleString()} prices${s.note?" · "+esc(s.note):""}</span>`:`<span class="pm">${esc(s.note||"unavailable")}</span>`}</span>`}).join("");
+}
+function renderHot(){
+  const cands=[];
+  D.markets.forEach(m=>{if(m.type!=="prop"||m.side!=="over"||!m.pid)return;const p=D.players.find(x=>x.id===m.pid);
+    if(!p||!p.log||p.log.length<8)return;const inj=injOf(p.name);if(inj&&/out/i.test(inj.status))return;
+    const b=best(m);const dec=amToDec(m.prices[b]);if(!dec||dec<1.4)return; // skip heavy juice
+    const h=hits(p,m.stat,m.line,10,"over");if(h.r>=.8)cands.push({m,p,h,b,h5:hits(p,m.stat,m.line,5,"over"),dec})});
+  cands.sort((a,b)=>b.h.r-a.h.r||b.h5.r-a.h5.r||b.dec-a.dec);
+  const seen=new Set(),top=[];for(const c of cands){const k=c.p.id+c.m.stat;if(seen.has(c.p.id))continue;seen.add(c.p.id);top.push(c);if(top.length>=12)break}
+  $("#hot").innerHTML=top.length?top.map(c=>{const o=oppOf(c.p.team);
+    return`<div class="hotc"><div class="top"><span class="nm">${esc(c.p.name)}</span><span class="pm">${esc(c.p.team)} ${o?esc(o.at+" "+o.opp):""}</span></div>
+    <div class="row"><span class="prop">O ${c.m.line} ${SL[c.m.stat]}</span>${spark(c.p,c.m.stat,c.m.line,"over")}</div>
+    <div class="row"><span><span class="hr p-good">${c.h.h}/${c.h.n}</span> <span class="pm">L10 · L5 ${c.h5.h}/${c.h5.n}</span></span>
+    <span class="num" title="Best price">${fmtAm(c.m.prices[c.b])} <span class="pm">${srcShort[c.b]}</span></span>
+    <button class="add ${inActive(c.m.key)?"on":""}" data-key="${esc(c.m.key)}" aria-label="Add to parlay">${inActive(c.m.key)?"✓":"+"}</button></div></div>`}).join("")
+    :`<p class="sub">No priced props at 80%+ over the last 10 tonight.</p>`;
+}
+function mainLine(gid,type,team){ // the spread/total line with the most sources
+  const ms=D.markets.filter(m=>m.game===gid&&m.type===type&&(type!=="spread"||m.team===team)&&(type!=="total"||m.side==="over"));
+  ms.sort((a,b)=>Object.keys(b.prices).length-Object.keys(a.prices).length||(("dk"in b.prices)-("dk"in a.prices)));
+  return ms[0];
+}
+function renderGames(){
+  $("#games").innerHTML=D.games.map(g=>{
+    const T=D.teams,o=g.odds||{};
+    const side=(sd)=>{const t=g[sd],tm=T[t.abbr]||{},home=sd==="home";
+      return`<div class="tside"><div class="abbr">${esc(t.abbr)}</div><div class="nm">${esc(t.name)} · ${tm.w}-${tm.l}</div>
+      <div class="st"><span>PPG <b class="num">${f1(tm.ppg)}</b> #${tm.offRank}</span><span>Opp <b class="num">${f1(tm.oppg)}</b> #${tm.defRank}D</span><span>L10 <b>${esc(tm.l10||"–")}</b></span><span>${home?"Home":"Road"} <b>${esc((home?tm.home:tm.road)||"–")}</b></span><span>Streak <b>${esc(tm.streak||"–")}</b></span></div></div>`};
+    const spA=mainLine(g.id,"spread",g.away.abbr),spH=spA&&MK[`sp|${g.id}|${g.home.abbr}|${(-spA.line)>0?"+":""}${-spA.line}`];
+    const ov=mainLine(g.id,"total"),un=ov&&MK[`tot|${g.id}|under|${ov.line}`];
+    const rows=[[`${g.away.abbr} ML`,MK[`ml|${g.id}|${g.away.abbr}`]],[`${g.home.abbr} ML`,MK[`ml|${g.id}|${g.home.abbr}`]],
+      [spA?spA.label:"Spread",spA],[spH?spH.label:"",spH],[ov?`Over ${ov.line}`:"Total",ov],[un?`Under ${un.line}`:"",un]];
+    const inj=D.injuries.filter(i=>i.team===g.away.abbr||i.team===g.home.abbr);
+    const mv=[];
+    if(o.spreadHomeOpen&&o.spreadHome&&o.spreadHomeOpen!==o.spreadHome)mv.push(`${g.home.abbr} spread ${o.spreadHomeOpen} → ${o.spreadHome}`);
+    if(o.totalOpen&&String(o.totalOpen).replace(/^[ou]/,"")!=String(o.total))mv.push(`Total ${String(o.totalOpen).replace(/^[ou]/,"")} → ${o.total}`);
+    if(o.mlHomeOpen&&o.mlHomeOpen!==o.mlHome)mv.push(`${g.home.abbr} ML ${o.mlHomeOpen} → ${o.mlHome}`);
+    return`<article class="game"><div class="gh"><span>${esc(g.away.name)} at ${esc(g.home.name)}</span><span class="num">${fmtTime(g.date)}</span></div>
+      <div class="teams2">${side("away")}${side("home")}</div>
+      <div style="overflow-x:auto"><table class="oddsT"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}</tr></thead>
+      <tbody>${rows.filter(r=>r[1]).map(([l,m])=>`<tr><td>${esc(l)}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      <div class="move">${mv.length?"DraftKings line moves: "+esc(mv.join(" · ")):"No DraftKings line movement from open."}</div>
+      <div class="inj"><span class="lbl">Injury report</span>${inj.length?inj.map(i=>`<div class="i">${injPill(i)}<span><b>${esc(i.team)}</b> ${esc(i.player)}</span></div>`).join(""):'<span class="pm">Nobody listed.</span>'}</div></article>`}).join("");
+}
+
+/* ---------- odds screen ---------- */
+const TYPES=[["all","All"],["ml","Moneyline"],["spread","Spread"],["total","Total"],["prop","Player props"]];
+function renderOdds(){
+  $("#typeSeg").innerHTML=TYPES.map(([k,l])=>`<button aria-pressed="${k===oType}" data-otype="${k}">${l}</button>`).join("");
+  const gs=$("#oGame").value,st=$("#oStat").value,q=$("#oQ").value.trim().toLowerCase(),mn=+$("#oMin").value;
+  let ms=D.markets.filter(m=>(oType==="all"||m.type===oType)&&(!gs||m.game===gs)&&(!st||m.stat===st)&&Object.keys(m.prices).length>=mn&&(!q||(m.label+" "+(m.sub||"")).toLowerCase().includes(q)));
+  const order={ml:0,spread:1,total:2,prop:3};
+  ms.sort((a,b)=>order[a.type]-order[b.type]||String(a.game).localeCompare(b.game)||(a.player||"").localeCompare(b.player||"")||(a.stat||"").localeCompare(b.stat||"")||a.line-b.line||(a.side||"").localeCompare(b.side||""));
+  $("#otab thead").innerHTML=`<tr><th>Bet</th><th>Game</th>${SRC.map(s=>`<th class="c">${esc(srcName(s))}</th>`).join("")}<th class="c">L10 hit</th><th></th></tr>`;
+  $("#otab tbody").innerHTML=ms.slice(0,oLimit).map(m=>{const g=D.games.find(x=>x.id===m.game);let hr="";
+    if(m.type==="prop"&&m.pid){const p=D.players.find(x=>x.id===m.pid);if(p&&p.log){const h=hits(p,m.stat,m.line,10,m.side);hr=`<span class="hr ${hrCls(h.r)}">${h.h}/${h.n}</span>`}}
+    return`<tr><td><div class="pn">${esc(m.label)}</div><div class="pm">${esc(m.sub||"")}</div></td><td class="pm">${g?esc(g.away.abbr+" @ "+g.home.abbr):""}</td>
+    ${SRC.map(s=>`<td class="c">${priceBtn(m,s)}</td>`).join("")}<td class="c">${hr}</td>
+    <td><button class="add ${inActive(m.key)?"on":""}" data-key="${esc(m.key)}" aria-label="Add to parlay">${inActive(m.key)?"✓":"+"}</button></td></tr>`}).join("")
+    ||`<tr><td colspan="8" class="empty">No markets match these filters.</td></tr>`;
+  $("#omore").innerHTML=ms.length>oLimit?`<button class="btn" id="oMoreBtn">Show more (${ms.length-oLimit} left)</button>`:`<span class="pm">${ms.length} markets</span>`;
+}
+
+/* ---------- props ---------- */
+const COLS=[["name","Player"],["opp","Matchup"],["min","Min"],["season","Season"],["l5","L5 avg"],["l10","L10 avg"],["line","Line"],["h5","L5"],["h10","L10"],["h15","L15"],["price","Best price"],["trend","Last 10"],["add",""]];
+function propRows(){
+  const side=$("#side").value,q=$("#q").value.trim().toLowerCase(),gsel=$("#gameSel").value,minH=+$("#minHit").value,onlyP=$("#onlyPriced").value==="1";
+  let rows=D.players.filter(p=>p.log&&p.log.length).map(p=>{
+    const line=lineFor(p,stat),o=oppOf(p.team),ot=o&&D.teams[o.opp],m=MK[propKey(p,stat,side,line)];
+    const b=m&&best(m);
+    return{p,line,o,ot,m,b,bdec:b?amToDec(m.prices[b]):null,season:val(p,stat),l5:avgN(p,stat,5),l10:avgN(p,stat,10),
+      h5:hits(p,stat,line,5,side),h10:hits(p,stat,line,10,side),h15:hits(p,stat,line,15,side),inj:injOf(p.name)}});
+  rows=rows.filter(r=>(!q||r.p.name.toLowerCase().includes(q))&&(!gsel||(r.o&&r.o.g.id===gsel))&&((r.h10.r??0)>=minH)&&(!onlyP||r.m));
+  const kv=r=>({name:r.p.name,opp:r.ot?r.ot.defRank:99,min:r.p.min,season:r.season,l5:r.l5,l10:r.l10,line:r.line,h5:r.h5.r,h10:r.h10.r,h15:r.h15.r,price:r.bdec,trend:(r.l5??0)-r.season}[sortKey]);
+  rows.sort((a,b)=>{const x=kv(a),y=kv(b);if(typeof x==="string")return x.localeCompare(y)*sortDir;return((x??-1)-(y??-1))*sortDir||((b.h15.r??0)-(a.h15.r??0))});
+  return{rows,side};
+}
+function renderProps(){
+  $("#statSeg").innerHTML=STATS.map(([k,l])=>`<button aria-pressed="${k===stat}" data-stat="${k}">${l}</button>`).join("");
+  $("#ptab thead").innerHTML="<tr>"+COLS.map(([k,l])=>`<th data-k="${k}" class="${k===sortKey?"sorted":""}">${l}${k===sortKey?(sortDir<0?" ↓":" ↑"):""}</th>`).join("")+"</tr>";
+  const{rows,side}=propRows();
+  $("#ptab tbody").innerHTML=rows.map(r=>{const p=r.p,d=r.l5!=null?r.l5-r.season:0,k=r.m?r.m.key:propKey(p,stat,side,r.line);
+    return`<tr><td><div class="pn">${esc(p.name)} ${injPill(r.inj)}</div><div class="pm">${esc(p.team)} · ${esc(p.pos||"")} · ${p.gp} GP</div></td>
+    <td>${r.o?`${esc(r.o.at)} ${esc(r.o.opp)} <span class="pill ${r.ot&&r.ot.defRank>=21?"p-good":r.ot&&r.ot.defRank<=10?"p-out":"p-mid"}" title="Opponent points-allowed rank">#${r.ot?r.ot.defRank:"–"} D</span>`:"–"}</td>
+    <td class="num">${f1(p.min)}</td><td class="num">${f1(r.season)}</td>
+    <td class="num ${d>0.5?"delta-up":d<-0.5?"delta-dn":""}">${f1(r.l5)}</td><td class="num">${f1(r.l10)}</td>
+    <td><input class="lineIn" type="number" step="0.5" min="0" id="ln-${esc(p.id)}-${stat}" data-line="${esc(p.id)}" value="${r.line}" aria-label="Line for ${esc(p.name)}"></td>
+    ${[r.h5,r.h10,r.h15].map(h=>`<td><span class="hr ${hrCls(h.r)}">${h.h}/${h.n}</span></td>`).join("")}
+    <td class="num">${r.b?`${fmtAm(r.m.prices[r.b])} <span class="pm">${srcShort[r.b]}</span>`:'<span class="pm">no line</span>'}</td>
+    <td>${spark(p,stat,r.line,side)}</td>
+    <td><button class="add ${inActive(k)?"on":""}" data-padd="${esc(p.id)}" aria-label="Add ${esc(p.name)} to parlay">${inActive(k)?"✓":"+"}</button></td></tr>`}).join("")
+    ||`<tr><td colspan="13" class="empty">No players match these filters.</td></tr>`;
+}
+
+/* ---------- teams ---------- */
+const TCOLS=[["name","Team"],["w","W-L"],["pct","Win %"],["ppg","PPG"],["oppg","Opp PPG"],["diff","Diff"],["defRank","Def rank"],["l10","L10"],["streak","Streak"],["home","Home"],["road","Road"]];
+function renderTeams(){
+  const playing=new Set(D.games.flatMap(g=>[g.away.abbr,g.home.abbr]));
+  const ts=Object.values(D.teams).map(t=>({...t,pct:t.w/((t.w+t.l)||1)}));
+  ts.sort((a,b)=>{const x=a[tSort],y=b[tSort];if(typeof x==="string")return x.localeCompare(y)*tDir;return(x-y)*tDir});
+  $("#ttab thead").innerHTML="<tr>"+TCOLS.map(([k,l])=>`<th data-tk="${k}" class="${k===tSort?"sorted":""}">${l}</th>`).join("")+"</tr>";
+  $("#ttab tbody").innerHTML=ts.map(t=>`<tr><td><span class="pn">${esc(t.abbr)}</span> <span class="pm">${esc(t.name)}</span> ${playing.has(t.abbr)?'<span class="pill p-q">Tonight</span>':""}</td>
+    <td class="num">${t.w}-${t.l}</td><td class="num">${t.pct.toFixed(3).replace(/^0/,"")}</td><td class="num">${f1(t.ppg)}</td><td class="num">${f1(t.oppg)}</td>
+    <td class="num ${t.diff>0?"delta-up":"delta-dn"}">${t.diff>0?"+":""}${f1(t.diff)}</td><td class="num">#${t.defRank}</td><td class="num">${esc(t.l10||"–")}</td>
+    <td class="num">${esc(t.streak||"–")}</td><td class="num">${esc(t.home||"–")}</td><td class="num">${esc(t.road||"–")}</td></tr>`).join("");
+}
+
+/* ---------- parlays ---------- */
+function priceParlay(pl){
+  const legs=pl.legs.map(legInfo),stake=+$("#stake").value||0;
+  const per={};
+  for(const s of SRC){let dec=1,miss=0;for(const l of legs){const v=l.manual?null:l.prices[s];if(v==null){miss++;continue}dec*=amToDec(v)}
+    per[s]={dec:miss||!legs.length?null:dec,miss}}
+  // manual legs: price at their own odds across a "Your odds" column
+  const manualOk=legs.length&&legs.every(l=>l.manual?amToDec(l.odds):true);
+  let bestS=null;for(const s of SRC)if(per[s].dec&&(!bestS||per[s].dec>per[bestS].dec))bestS=s;
+  // best available per leg, mixing sources (shows what shopping each leg would get)
+  let mix=1,mixOk=legs.length>0;for(const l of legs){if(l.manual){const d=amToDec(l.odds);if(d)mix*=d;else mixOk=false;continue}
+    const b=best({prices:l.prices});if(b)mix*=amToDec(l.prices[b]);else mixOk=false}
+  const probs=legs.map(l=>l.prob);const model=legs.length&&probs.every(x=>x!=null)?probs.reduce((a,b)=>a*b,1):null;
+  const games={};pl.legs.forEach((l,i)=>{const g=legs[i].game;if(g)games[g]=(games[g]||0)+1});
+  return{legs,per,bestS,mix:mixOk?mix:null,model,stake,sgp:Object.values(games).some(c=>c>1),manualOk};
+}
+function renderSlip(){
+  $("#legCount").textContent=parlays.reduce((t,p)=>t+p.legs.length,0);
+  $("#activeSel").innerHTML=parlays.map((p,i)=>`<option value="${i}" ${i===active?"selected":""}>${esc(p.name)} (${p.legs.length} legs)</option>`).join("");
+  const pr=parlays.map(priceParlay);
+  // comparison strip
+  $("#cmp").innerHTML=parlays.length>1?parlays.map((p,i)=>{const r=pr[i],b=r.bestS;
+    return`<div class="cmpc"><span class="lbl">${esc(p.name)} · ${p.legs.length} legs</span><span class="tot ${b?"best":""}">${b?decToAm(r.per[b].dec):"–"}</span>
+    <span class="pm">${b?`Best at ${esc(srcName(b))} · $${(r.stake*r.per[b].dec).toFixed(2)} payout`:"No single source has every leg"}</span>
+    <span class="pm">${r.model!=null?`Model hit chance ${(r.model*100).toFixed(1)}%`:""}</span></div>`}).join(""):"";
+  $("#plist").innerHTML=parlays.map((p,i)=>{const r=pr[i];
+    const head=`<div class="phead"><input type="text" id="pname-${i}" data-pname="${i}" value="${esc(p.name)}" aria-label="Parlay name">
+      <span class="sp"></span>${i===active?'<span class="pill p-q">Adding here</span>':`<button class="btn" data-activate="${i}">Add picks here</button>`}
+      <button class="btn" data-dup="${i}">Duplicate</button><button class="btn" data-delp="${i}">Delete</button></div>`;
+    if(!p.legs.length)return`<div class="pcard ${i===active?"active":""}">${head}<div class="empty">No legs yet. Make this the active parlay, then tap prices on the Slate, Odds screen or Prop lab.</div></div>`;
+    const rows=r.legs.map((l,j)=>{const b=l.manual?null:best({prices:l.prices});
+      return`<tr><td><div class="t">${esc(l.label)}</div><div class="d">${esc(l.sub||"")}${l.prob!=null?` · model ${Math.round(l.prob*100)}%`:""}</div></td>
+      ${SRC.map(s=>l.manual?`<td>${s==="dk"?`<input class="manual" type="text" id="man-${i}-${j}" data-man="${i}|${j}" value="${esc(l.odds||"")}" aria-label="Your odds">`:'<span class="na">–</span>'}</td>`
+        :`<td class="cell ${b===s&&Object.keys(l.prices).length>1?"best":""}">${l.prices[s]!=null?fmtAm(l.prices[s]):'<span class="na">–</span>'}</td>`).join("")}
+      <td><button class="x" data-rm="${i}|${j}" aria-label="Remove leg">×</button></td></tr>`}).join("");
+    const foot=`<tr><td>Parlay price<div class="d">$${r.stake} stake</div></td>${SRC.map(s=>{const x=r.per[s];
+      return`<td>${x.dec?`<div class="tot ${r.bestS===s?"best":""}">${decToAm(x.dec)}</div><div class="pay">$${(r.stake*x.dec).toFixed(2)}</div>`:`<span class="pm">${x.miss} leg${x.miss===1?"":"s"} not offered</span>`}</td>`}).join("")}<td></td></tr>`;
+    return`<div class="pcard ${i===active?"active":""}">${head}<div style="overflow-x:auto"><table class="ptable"><thead><tr><th>Leg</th>${SRC.map(s=>`<th>${esc(srcName(s))}</th>`).join("")}<th></th></tr></thead>
+      <tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>
+      <div class="pfoot"><span>Best price per leg, mixed across sources: <b class="num">${r.mix?decToAm(r.mix):"–"}</b></span>
+      <span>Model hit chance: <b class="num">${r.model!=null?(r.model*100).toFixed(1)+"%":"–"}</b>${r.model!=null&&r.bestS?` vs ${(100/r.per[r.bestS].dec).toFixed(1)}% implied`:""}</span>
+      ${r.sgp?'<span class="warnbox">Same-game legs: books reprice these as a same-game parlay, usually shorter than shown.</span>':""}</div></div>`}).join("");
+}
+
+function renderAll(){renderHot();renderGames();renderOdds();renderProps();renderSlip()}
+
+/* ---------- events ---------- */
+function newParlay(){parlays.push({name:`Parlay ${parlays.length+1}`,legs:[]});active=parlays.length-1;save();renderAll()}
+document.addEventListener("click",e=>{
+  const t=e.target.closest("button");if(!t)return;
+  if(t.dataset.tab){document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b===t));
+    ["slate","odds","props","teams","slip"].forEach(n=>$("#p-"+n).hidden=n!==t.dataset.tab);try{localStorage.setItem("pb-tab",t.dataset.tab)}catch(_){}window.scrollTo(0,0);return}
+  if(t.dataset.stat){stat=t.dataset.stat;renderProps();return}
+  if(t.dataset.otype){oType=t.dataset.otype;oLimit=150;renderOdds();return}
+  if(t.id==="oMoreBtn"){oLimit+=300;renderOdds();return}
+  if(t.dataset.key){toggleKey(t.dataset.key);return}
+  if(t.dataset.padd){const p=D.players.find(x=>x.id===t.dataset.padd),side=$("#side").value,line=lineFor(p,stat),k=propKey(p,stat,side,line);
+    const h=hits(p,stat,line,10,side);
+    toggleKey(k,{key:k,label:`${p.name} ${side==="under"?"Under":"Over"} ${line} ${SL[stat]}`,sub:`${p.team} · no posted line, enter your odds`,odds:"-110",game:gameOf(p.team)?.id,prob:h.n?(h.h+1)/(h.n+2):null});return}
+  if(t.dataset.rm){const[i,j]=t.dataset.rm.split("|").map(Number);parlays[i].legs.splice(j,1);save();renderAll();return}
+  if(t.dataset.activate){active=+t.dataset.activate;save();renderAll();return}
+  if(t.dataset.dup){const i=+t.dataset.dup;parlays.splice(i+1,0,{name:parlays[i].name+" copy",legs:parlays[i].legs.map(l=>({...l}))});active=i+1;save();renderAll();return}
+  if(t.dataset.delp){const i=+t.dataset.delp;parlays.splice(i,1);if(!parlays.length)parlays=[{name:"Parlay 1",legs:[]}];active=Math.min(active,parlays.length-1);save();renderAll();return}
+  if(t.id==="newP"||t.id==="newP2"){newParlay();return}
+});
+document.addEventListener("click",e=>{const th=e.target.closest("th");if(!th)return;
+  if(th.dataset.k&&th.dataset.k!=="add"){if(sortKey===th.dataset.k)sortDir*=-1;else{sortKey=th.dataset.k;sortDir=["name","opp"].includes(sortKey)?1:-1}renderProps()}
+  if(th.dataset.tk){if(tSort===th.dataset.tk)tDir*=-1;else{tSort=th.dataset.tk;tDir=["name","defRank"].includes(tSort)?1:-1}renderTeams()}});
+document.addEventListener("change",e=>{const t=e.target;
+  if(t.dataset.line){const v=parseFloat(t.value);if(!isNaN(v))lines[t.dataset.line+"|"+stat]=v;renderProps();return}
+  if(t.dataset.man){const[i,j]=t.dataset.man.split("|").map(Number);parlays[i].legs[j].odds=t.value.trim();save();renderSlip();return}
+  if(t.dataset.pname){parlays[+t.dataset.pname].name=t.value.trim()||"Parlay";save();renderSlip();return}
+  if(t.id==="activeSel"){active=+t.value;save();renderAll();return}
+  if(["gameSel","minHit","side","onlyPriced"].includes(t.id))renderProps();
+  if(["oGame","oStat","oMin"].includes(t.id)){oLimit=150;renderOdds()}
+  if(t.id==="stake")renderSlip();});
+$("#q").addEventListener("input",renderProps);
+$("#oQ").addEventListener("input",()=>{oLimit=150;renderOdds()});
+$("#stake").addEventListener("input",renderSlip);
+
+/* ---------- loading + auto-refresh ---------- */
+const REFRESH_MS=2*60*1000;
+let firstLoad=true,lastStamp=null;
+function ago(iso){if(!iso)return"";const m=Math.round((Date.now()-new Date(iso))/60000);return m<1?"just now":m<60?`${m} min ago`:`${Math.round(m/60)} h ago`}
+function updateMeta(){if(!D)return;const day=new Date(D.games[0]?.date||Date.now());
+  $("#meta").textContent=`${day.toLocaleDateString([], {weekday:"long",month:"long",day:"numeric"})} · ${D.games.length} games · ${D.markets.length.toLocaleString()} markets · odds updated ${ago(D.oddsAt)}`}
+function load(){
+  return fetch("data.json?t="+Date.now(),{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(d=>{
+    if(!firstLoad&&d.oddsAt===lastStamp){updateMeta();return}
+    lastStamp=d.oddsAt;D=d;D.markets=D.markets||[];MK={};PROPIDX={};
+    D.markets.forEach(m=>{MK[m.key]=m;if(m.type==="prop"&&m.pid)(PROPIDX[m.pid+"|"+m.stat]=PROPIDX[m.pid+"|"+m.stat]||[]).push(m)});
+    $("#src").textContent=`Data: ESPN (stats, injuries, DraftKings lines), FanDuel, Polymarket, Kalshi. Odds snapshot ${d.oddsAt?new Date(d.oddsAt).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):""}. The page checks for new odds every 2 minutes.`;
+    const gopts=d.games.map(g=>`<option value="${esc(g.id)}">${esc(g.away.abbr)} @ ${esc(g.home.abbr)}</option>`).join("");
+    const keep=id=>$(id).value;const gv=keep("#gameSel"),ov=keep("#oGame");
+    $("#gameSel").innerHTML='<option value="">All games</option>'+gopts;$("#oGame").innerHTML='<option value="">All games</option>'+gopts;
+    $("#gameSel").value=gv;$("#oGame").value=ov;
+    if(firstLoad)$("#oStat").innerHTML+=STATS.map(([k,l])=>`<option value="${k}">${l}</option>`).join("");
+    const y=window.scrollY;renderSources();renderAll();renderTeams();updateMeta();window.scrollTo(0,y);
+    if(firstLoad){firstLoad=false;try{const tab=localStorage.getItem("pb-tab");if(tab)document.querySelector(`[data-tab="${tab}"]`)?.click()}catch(_){}}
+  }).catch(err=>{if(firstLoad)$("#meta").textContent="Couldn't load the slate data. Reload the page to try again."});
+}
+load();
+setInterval(()=>{if(document.visibilityState==="visible"&&!document.activeElement?.matches("input"))load();else updateMeta()},REFRESH_MS);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&D&&Date.now()-new Date(D.oddsAt)>REFRESH_MS)load()});
+</script>
+</body>
+</html>
