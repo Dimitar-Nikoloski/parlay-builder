@@ -29,6 +29,7 @@ For moneyline, spread and total bets, the site shows the books' own chance with 
 Every update, `scripts/backtest.js` (Node, run by the workflow) replays this season's finished games (up to 60 days back):
 
 - Each game is replayed with only the game logs from before that day, starting from DraftKings' closing total and spread (`recent` in `data.json`).
+- It replays the way the site sees a game live: a player counts as ruled out only if he also missed his team's previous game. Marking everyone who sat as ruled out (hindsight) hid a lean toward unders, because live, surprise absences can't be known.
 - It scores each player line against what actually happened, against the last-10 hit rate, and against the books' real closing lines once the archive has them. It also checks projected minutes against minutes played.
 - It writes `site/backtest.json`. That file holds the results shown at `#model`, a small per-stat correction, and, once 500 real closing lines are saved, a sim + books blend. The site applies both to every simulated chance.
 

@@ -39,6 +39,9 @@
   // Tuned Dec 2 2026 on 263 replayed games (Oct-Dec): log loss 0.6346 -> 0.630. The wider spreads did most of it.
   // Then last season's rates as a starting point (prior 10, spreads back to 1.3): 0.6299 -> 0.6222, early and late games alike.
   // Last season's minutes made it worse (roles change), so priorMin stays 0.
+  // The replay is now "live-like" (only players who also missed the team's previous game count as ruled out),
+  // because the hindsight replay hid a lean toward unders: live, the sim gave overs 44% vs the books' 50%.
+  // Live-like: log loss 0.6211 (0.6181 after the per-stat correction, which now lifts overs ~4 points).
   const PARAMS = {
     recW: 0.65,      // per-minute rates: weight on the last 20 games (rest on the season)
     decay: 0.90,     // how fast older games fade in those 20
@@ -62,6 +65,8 @@
     // Log loss 0.6222 -> 0.6155. Lower values score even better, but only because the replay marks every
     // benching as "ruled out" in hindsight; live, coach's-decision benchings of bench players aren't reported.
     availMin: 16,
+    benchFirst: 1,   // 1 = minutes over 240 come mostly out of the bench's share
+    minUp: 0,        // regulars' (20+ min) minutes raised by this share; tested 0.03-0.08, all worse (totals stay anchored, so rates just drop)
   };
 
   /* ---------- shot zones ----------
@@ -122,6 +127,8 @@
       const pv = p.prev && +p.prev.min > 0 ? p.prev : null, nG = L0.length;
       if (pv && P.priorMin) mins = (nG * mins + P.priorMin * pv.min) / (nG + P.priorMin);
       if (b2b && mins >= 28) mins *= 1 - P.b2b;
+      // regulars pick up the minutes of teammates who sit without warning (not on any report): on average a bit more
+      if (P.minUp && mins >= 20) mins *= 1 + P.minUp;
       const inj = injOf(p);
       if (isOutInj(inj)) { const sh = playedIn(p, dates.slice(0, 5)); if (sh > 0) { freed += mins * sh; outs.push({ p, mins: mins * sh }) } continue }
       // deep bench guys sit some nights; anyone who played the last 3 is a regular
@@ -160,7 +167,14 @@
       if (left > 0) { const tot = ps.reduce((t, q) => t + q.mins * q.avail, 0); for (const q of ps) q.mins += 0.8 * left * q.mins / tot }
       for (const q of ps) q.mins = Math.min(40, q.mins);
     }
-    let sm = ps.reduce((t, q) => t + q.mins * q.avail, 0); if (sm > 240) for (const q of ps) q.mins *= 240 / sm; sm = Math.min(240, sm);
+    let sm = ps.reduce((t, q) => t + q.mins * q.avail, 0);
+    // more projected minutes than a game has: real coaches cut the end of the bench, not the starters
+    if (sm > 240 && P.benchFirst) {
+      const over = sm - 240, W = ps.map(q => q.mins * q.avail * Math.max(0, 1 - q.mins / 40)), tw = W.reduce((a, b) => a + b, 0);
+      if (tw > 0) ps.forEach((q, i) => { q.mins = Math.max(q.mins * 0.4, q.mins - over * W[i] / tw / q.avail) });
+      sm = ps.reduce((t, q) => t + q.mins * q.avail, 0);
+    }
+    if (sm > 240) for (const q of ps) q.mins *= 240 / sm; sm = Math.min(240, sm);
     const cover = sm / 240, target = expPts * cover, S = ps.reduce((t, q) => t + q.rate.pts * q.mins * q.avail, 0);
     const k = S > 0 ? Math.max(.85, Math.min(1.18, target / S)) : 1;
     for (const q of ps) { q.rate.pts *= k; q.rate.tpm *= Math.sqrt(k) * (dv.tpm || 1); q.rate.ast *= Math.sqrt(k) * (dv.ast || 1);
@@ -274,7 +288,14 @@
     if (opt.games) games = games.filter(opt.games);
     const samples = [], real = [], mins = [], gameRows = [], STATS = ["pts", "reb", "ast", "tpm", "pra"];
     let usedInj = 0;
-    const norm = n => String(n || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[.'\u2019]/g, "").replace(/\s+(jr|sr|ii|iii|iv)$/, "").trim();
+    // Live-like replay (the default; liveLike:false for hindsight): without an archived injury report, only players
+    // who also missed their team's previous game count as ruled out, roughly what a pregame report knows. Surprise
+    // absences stay unknown, like on a real night. The hindsight replay knew exactly who sat, so the correction it
+    // fitted missed that real nights' surprise absences hand extra minutes to whoever plays (the sim leaned under).
+    const prevDay = {}, LIVE = opt.liveLike !== false;
+    if (LIVE) { const byTeam = {}; for (const g of data.recent || []) for (const t of [g.home, g.away]) (byTeam[t] = byTeam[t] || []).push(ymdDash(g.day));
+      for (const [t, ds] of Object.entries(byTeam)) { const s = [...new Set(ds)].sort(); s.forEach((d, i) => { prevDay[t + "|" + d] = s[i - 1] || null }) } }
+    const norm =n => String(n || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[.'\u2019]/g, "").replace(/\s+(jr|sr|ii|iii|iv)$/, "").trim();
     games.forEach((g, gi) => {
       const day = ymdDash(g.day), A = g.away, H = g.home, rosters = { [A]: [], [H]: [] }, actual = {}, outs = new Set();
       // the pregame injury report, when the archive has it; otherwise "didn't play" stands in for it
@@ -287,7 +308,10 @@
         const q = asOf(p, day); if (!q || q.log.length < 3) continue;
         const played = row && row.min > 0;
         if (ih) { const i = rep[norm(p.name)]; if (i) q._inj = i; if (!played && !i && !q.log.slice(0, 5).some(x => x.min > 0)) continue; rosters[team].push(q); if (played) actual[q.id] = row; continue }
-        if (!played) { if (q.log.slice(0, 5).some(x => x.min > 0) && p.team === team) { outs.add(q.id); rosters[team].push(q) } continue }
+        if (!played) { if (q.log.slice(0, 5).some(x => x.min > 0) && p.team === team) {
+            const pd = LIVE && prevDay[team + "|" + day];
+            if (!LIVE || !pd || !q.log.some(x => x.d === pd && x.min > 0)) outs.add(q.id);   // live-like: played last game, so nobody knew
+            rosters[team].push(q) } continue }
         rosters[team].push(q); actual[q.id] = row;
       }
       if (rosters[A].filter(q => actual[q.id]).length < 6 || rosters[H].filter(q => actual[q.id]).length < 6) return;
@@ -304,6 +328,9 @@
         const o = S.pl[id]; if (!o) continue;
         let sm = 0; for (let i = 0; i < N; i++) sm += o.min[i];
         mins.push({ proj: sm / N, real: row.min, st: row.st });
+        if (opt.detail) { const d = { id, day: g.day, team: o.team, k: S.T[o.team].k, avail: o.q.avail, projMin: sm / N, min: row.min, seasonPts: o.q.p.pts };
+          for (const s of ["pts", "reb", "ast", "tpm"]) { const a = o[s]; let t = 0; for (let i = 0; i < N; i++) t += a[i]; d["sim_" + s] = t / N; const sorted = Array.from(a).sort((x, y) => x - y); d["med_" + s] = sorted[N >> 1]; d[s] = row[s] }
+          opt.detail.push(d) }
         const q = o.q.p, L10 = q.log.filter(x => x.min > 0).slice(0, 10); if (L10.length < 5) continue;
         for (const s of STATS) {
           const v = x => s === "pra" ? x.pts + x.reb + x.ast : x[s], avg = L10.reduce((t, x) => t + v(x), 0) / L10.length;
