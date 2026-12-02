@@ -70,37 +70,53 @@ for e in today['events']:
     games.append(g); playing |= {g['away']['abbr'], g['home']['abbr']}
 games.sort(key=lambda g: g['date'])
 
-# --- Finished games from the last couple of weeks with final scores and DraftKings closing lines.
-# The site's model check replays these to see how well the simulation would have done.
-BACK_DAYS = int(os.environ.get('BACKTEST_DAYS', '14'))
-prev_recent = {}
-try: prev_recent = {g['id']: g for g in json.load(open(OUT, encoding='utf-8')).get('recent', [])}
-except Exception: pass
-if not prev_recent and os.environ.get('PREV_DATA_URL'):  # in GitHub Actions: the copy currently published
-    try: prev_recent = {g['id']: g for g in get(os.environ['PREV_DATA_URL']).get('recent', [])}
-    except Exception as ex: print('previous data not available:', ex)
+# --- Every finished game this season (up to BACKTEST_DAYS back): final score, DraftKings closing lines and starters.
+# Kept in ARCHIVE_DIR/games.json (the archive branch in GitHub Actions) so each game's box score is downloaded once.
+# The site's model check replays these games; starters feed the minutes projection.
+BACK_DAYS = int(os.environ.get('BACKTEST_DAYS', '60'))
+ARCHIVE = os.environ.get('ARCHIVE_DIR', 'archive')
+GCACHE = os.path.join(ARCHIVE, 'games.json')
+try: gcache = json.load(open(GCACHE, encoding='utf-8'))
+except Exception: gcache = {'days': {}, 'games': {}}
+if not gcache['games']:   # first run: reuse what an older data.json already has
+    try:
+        for g in json.load(open(OUT, encoding='utf-8')).get('recent', []): gcache['games'][g['id']] = g
+    except Exception: pass
 def past_events(d):
-    try: return get(f'{ESPN}/site/v2/sports/basketball/nba/scoreboard?dates={d}').get('events', [])
-    except Exception: return []
+    try: return d, get(f'{ESPN}/site/v2/sports/basketball/nba/scoreboard?dates={d}').get('events', [])
+    except Exception: return d, None
 past_days = [(d0 - datetime.timedelta(days=i)).strftime('%Y%m%d') for i in range(1, BACK_DAYS + 1)]
+settled = (d0 - datetime.timedelta(days=2)).strftime('%Y%m%d')   # days this old won't change any more
+need = [d for d in past_days if not (d < settled and d in gcache['days'])]
 with cf.ThreadPoolExecutor(8) as ex:
-    past = [e for evs in ex.map(past_events, past_days) for e in evs] + [e for e in today['events']]
-def closing(e):
-    g = prev_recent.get(e['id'])
-    if g and g.get('total') is not None: return g
+    fetched = list(ex.map(past_events, need))
+past = [e for _, evs in fetched if evs for e in evs] + list(today['events'])
+def box(e):
+    g = gcache['games'].get(e['id'])
+    if g and g.get('total') is not None and 'st' in g: return g
     c = e['competitions'][0]; t = {x['homeAway']: x for x in c['competitors']}
     g = {'id': e['id'], 'day': et_day(e['date']), 'away': t['away']['team']['abbreviation'], 'home': t['home']['team']['abbreviation'],
          'as': int(t['away'].get('score') or 0), 'hs': int(t['home'].get('score') or 0), 'total': None, 'spreadHome': None}
     try:
-        pc = next((x for x in get(f'{ESPN}/site/v2/sports/basketball/nba/summary?event={e["id"]}').get('pickcenter', []) if x.get('overUnder') is not None), None)
+        s = get(f'{ESPN}/site/v2/sports/basketball/nba/summary?event={e["id"]}')
+        pc = next((x for x in s.get('pickcenter', []) if x.get('overUnder') is not None), None)
         if pc: g['total'] = pc.get('overUnder'); g['spreadHome'] = pc.get('spread')
+        g['st'] = [a['athlete']['id'] for tm_ in s.get('boxscore', {}).get('players', []) for a in (tm_.get('statistics') or [{}])[0].get('athletes', []) if a.get('starter')]
     except Exception: pass
     return g
 done_ev = [e for e in past if ((e.get('status') or {}).get('type') or {}).get('state') == 'post']
 with cf.ThreadPoolExecutor(10) as ex:
-    recent = [g for g in ex.map(closing, done_ev) if g['as'] and g['hs']]
-recent.sort(key=lambda g: g['day'])
-print(len(recent), 'recent finished games,', sum(g['total'] is not None for g in recent), 'with closing lines')
+    for g in ex.map(box, done_ev):
+        if g['as'] and g['hs']: gcache['games'][g['id']] = g
+for d, evs in fetched:
+    if evs is not None and d < settled: gcache['days'][d] = [e['id'] for e in evs]
+oldest = past_days[-1]
+recent = sorted((g for g in gcache['games'].values() if g['day'] >= oldest), key=lambda g: g['day'])
+starters = {g['id']: set(g.get('st') or []) for g in recent}
+os.makedirs(ARCHIVE, exist_ok=True)
+json.dump(gcache, open(GCACHE, 'w', encoding='utf-8'), separators=(',', ':'), sort_keys=True)
+print(len(recent), 'finished games,', sum(g['total'] is not None for g in recent), 'with closing lines,', sum(bool(g.get('st')) for g in recent), 'with starters')
+recent = [{k: v for k, v in g.items() if k != 'st'} for g in recent]
 
 # --- Standings / team ratings
 st = load('standings.json'); teams = {}
@@ -155,7 +171,7 @@ for g in games:
         opp_of.setdefault(me, them)
 targets = [p for p in players if p['team'] in playing]
 GL = 'https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{}/gamelog'
-def parse_log(j):
+def parse_log(j, pid=None):
     names = j['names']; evmeta = j.get('events', {}); out = []
     for stype in j.get('seasonTypes', []):
         if 'Regular' not in stype.get('displayName', ''): continue
@@ -173,11 +189,12 @@ def parse_log(j):
                             'pts': int(s['points']), 'reb': int(s['totalRebounds']), 'ast': int(s['assists']),
                             'tpm': tpm, 'tpa': tpa, 'fgm': fgm, 'fga': fga, 'ftm': ftm, 'fta': fta,
                             'stl': int(s['steals']), 'blk': int(s['blocks']), 'tov': int(s['turnovers']), 'pf': int(s['fouls'])})
+                if pid and starters.get(ev['eventId']): out[-1]['st'] = 1 if pid in starters[ev['eventId']] else 0
     out.sort(key=lambda x: x['d'], reverse=True)
     return out
 def gl(p):
     cur, h2h = [], []
-    try: cur = parse_log(get(GL.format(p['id'])))
+    try: cur = parse_log(get(GL.format(p['id'])), p['id'])
     except Exception: pass
     opp = opp_of.get(p['team'])
     if season and opp:

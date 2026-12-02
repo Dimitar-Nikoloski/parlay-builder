@@ -22,15 +22,26 @@ The site plays each upcoming game 5,000 times in your browser (the `simulation e
 
 It powers the **Sim** chances on player pages, game pages and parlays, the projected box scores, and the quick-pick rankings. The engine lives in `site/sim.js`.
 
+For moneyline, spread and total bets, the site shows the books' own chance with their margin removed. The sim only adds how same-game legs move together, because the model check found the sim's leans against the closing spread didn't hold up.
+
 ### Model check
 
-Every update, `scripts/backtest.js` (Node, run by the workflow) replays the last 14 days of finished games:
+Every update, `scripts/backtest.js` (Node, run by the workflow) replays this season's finished games (up to 60 days back):
 
 - Each game is replayed with only the game logs from before that day, starting from DraftKings' closing total and spread (`recent` in `data.json`).
-- Each player line is scored against what actually happened, and compared with the last-10 hit rate.
-- It writes `site/backtest.json`. That file holds the results shown at `#model` on the site and a small per-stat correction the site applies to every simulated chance.
+- It scores each player line against what actually happened, against the last-10 hit rate, and against the books' real closing lines once the archive has them. It also checks projected minutes against minutes played.
+- It writes `site/backtest.json`. That file holds the results shown at `#model`, a small per-stat correction, and, once 500 real closing lines are saved, a sim + books blend. The site applies both to every simulated chance.
 
-No Node on your PC? Open the site's Model check page and press **Run it in this browser**.
+The sim's settings (`PARAMS` in `site/sim.js`) were tuned against the season with `SwishSim.tune()`. No Node on your PC? Open the Model check page and press **Run it in this browser**.
+
+### Archive
+
+`scripts/archive.py` saves, for every game:
+
+- the sportsbooks' closing prop lines
+- the pregame injury report
+
+Each run snapshots games that haven't started into `site/archive_live.json`, which is published so the next run can pick it up. When a game tips off, its last snapshot is written to `props/YYYYMMDD.json` and `injuries/YYYYMMDD.json`. The workflow commits these to a separate `archive` branch, along with `games.json` (every finished game's closing lines and starters). The branch only changes when games tip off, and main never gets these commits.
 
 ## Project layout
 
@@ -39,7 +50,8 @@ site/index.html                     the whole website (one file)
 site/data.json                      generated data the page loads
 scripts/build_data.py               step 1: ESPN games, stats, injuries, DK lines
 scripts/build_odds.py               step 2: FanDuel, Polymarket, Kalshi prices
-scripts/backtest.js                 step 3: model check, writes site/backtest.json
+scripts/archive.py                  step 3: saves closing prop lines + injury reports (archive branch)
+scripts/backtest.js                 step 4: model check, writes site/backtest.json
 site/sim.js                         the simulation engine (site + model check)
 .github/workflows/update-odds.yml   rebuilds and republishes every 10 minutes
 run_local.bat                       run it on your own PC with live updates

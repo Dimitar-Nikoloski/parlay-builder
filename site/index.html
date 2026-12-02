@@ -691,7 +691,7 @@ function simCtx(g){
   let total=tot?+tot.line:+(g.odds?.total)||null,margin=spA?+spA.line:(g.odds?.spreadHome!=null&&!isNaN(+g.odds.spreadHome)?-g.odds.spreadHome:null),src="the books' total and spread";
   if(!total){total=((ta.ppg||114)+(th.oppg||114)+(th.ppg||114)+(ta.oppg||114))/2;src="team scoring averages"}
   if(margin==null||isNaN(margin)){margin=(((th.ppg||0)-(th.oppg||0))-((ta.ppg||0)-(ta.oppg||0)))/2+2.5;if(src[0]!=="t")src+=" (spread from team averages)"}
-  return{A,H,total,margin,src,exp:{[H]:(total+margin)/2,[A]:(total-margin)/2}};
+  return{A,H,total,margin,src,day:g.day?g.day.slice(0,4)+"-"+g.day.slice(4,6)+"-"+g.day.slice(6):null,exp:{[H]:(total+margin)/2,[A]:(total-margin)/2}};
 }
 function simGame(g){
   if(!g)return null;if(g.id in SIMC)return SIMC[g.id];
@@ -707,7 +707,24 @@ function simRaw(m){if(!m)return null;const S=simOfGameId(m.game);if(!S)return nu
   const k="raw|"+m.key;if(m.key&&k in S.cache)return S.cache[k];
   const f=simHitFn(S,m);let c=0;if(f)for(let i=0;i<S.N;i++)if(f(i))c++;
   const p=f?c/S.N:null;if(m.key)S.cache[k]=p;return p}
-function simProb(m){const p=simRaw(m);return p!=null&&m.type==="prop"?simCal(m.stat,m.side,p):p}
+/* the books' own chance for a bet, margin removed: both sides at the same book, averaged over books (exchanges left out) */
+function oppositeKey(m){const g=D.games.find(x=>x.id===m.game);if(!g)return null;const other=t=>t===g.away.abbr?g.home.abbr:g.away.abbr;
+  if(m.type==="ml")return`ml|${m.game}|${other(m.team)}`;
+  if(m.type==="spread")return`sp|${m.game}|${other(m.team)}|${(-m.line)>0?"+":""}${-m.line}`;
+  if(m.type==="total")return`tot|${m.game}|${m.side==="over"?"under":"over"}|${m.line}`;
+  if(m.type==="prop")return m.key.replace(m.side==="over"?"|over|":"|under|",m.side==="over"?"|under|":"|over|");return null}
+function mktNoVig(m){const o=MK[oppositeKey(m)];if(!o)return null;let t=0,n=0;
+  for(const s of Object.keys(m.prices)){if(s==="pm"||s==="ks"||o.prices[s]==null)continue;const a=1/amToDec(m.prices[s]),b=1/amToDec(o.prices[s]);if(a&&b){t+=a/(a+b);n++}}
+  return n?t/n:null}
+/* What "Sim" shows for a bet:
+   - player props: the simulation, with the model check's correction (and blended with the books once the
+     archive of real closing lines is big enough for the model check to fit the blend)
+   - moneyline, spread, total: the books' own chance. The model check found the sim's leans against the
+     closing spread were wrong more often than right, so for these the sim only supplies how legs move together. */
+function simProb(m){const p=simRaw(m);if(p==null)return null;
+  if(m.type!=="prop")return mktNoVig(m)??p;
+  const c=simCal(m.stat,m.side,p),bl=BT&&BT.blend,mk=bl?mktNoVig(m):null;
+  return mk!=null?SwishSim.blendP(bl,c,mk):c}
 /* chance every leg hits: legs in one game are counted together, separate games multiply.
    The calibration is applied as each leg's correction ratio, so the same-game correlation is kept. */
 function simJoint(ms){const byG={};for(const m of ms){if(!m)return null;(byG[m.game]=byG[m.game]||[]).push(m)}
@@ -1180,7 +1197,7 @@ function simSection(p,line,side,priceAm){
   const a=simArr(o,s),cnt=[];let mxv=0;for(let i=0;i<a.length;i++){const v=a[i];cnt[v]=(cnt[v]||0)+1;if(v>mxv)mxv=v}
   let cum=0,hi=mxv;for(let v=0;v<=mxv;v++){cum+=cnt[v]||0;if(cum>=a.length*.995){hi=v;break}}
   hi=Math.max(hi,Math.ceil(line)+1,4);
-  const W=640,Hh=150,B=22,bw=W/(hi+1),top=Math.max(1,...cnt.slice(0,hi+1).map(x=>x||0)),step=hi>40?10:hi>20?5:hi>10?2:1;
+  const W=640,Hh=150,B=22,bw=W/(hi+1),top=Math.max(1,...Array.from(cnt.slice(0,hi+1),x=>x||0)),step=hi>40?10:hi>20?5:hi>10?2:1;
   let svg=`<svg class="simhist" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Spread of simulated ${SL[s]} results">`;
   for(let v=0;v<=hi;v++){const c=cnt[v]||0,h=c/top*(Hh-B-16),ok=side==="under"?v<line:v>line;
     svg+=`<rect x="${v*bw+1}" y="${Hh-B-h}" width="${Math.max(1,bw-2)}" height="${h}" rx="1.5" fill="var(${ok?"--accent":"--bar-under"})"><title>${v} ${SL[s]}: ${(c/S.N*100).toFixed(1)}% of games</title></rect>`;
@@ -1233,6 +1250,18 @@ function relChart(series){
     o+=pts.map(b=>`<g class="relpt"><circle cx="${x(b.pred)}" cy="${y(b.actual)}" r="11" fill="transparent"/><circle cx="${x(b.pred)}" cy="${y(b.actual)}" r="4.5" fill="${s.c}" stroke="var(--surface)" stroke-width="2"/><title>${s.name}: said ${Math.round(b.pred*100)}%, hit ${Math.round(b.actual*100)}% (${b.n} lines)</title></g>`).join("")}
   return o+"</svg>";
 }
+/* tested against the books' real closing lines (from the archive) */
+function realSection(card){
+  const R=BT.real;
+  if(!R)return`<section><h3>Against the books' real lines</h3><p class="pm" style="margin:4px 0 0">The site now saves every prop's closing line and the pregame injury report as games tip off. Once a couple of weeks are saved, this section tests the sim against the real lines, shows whether its edges would have won, and blends it with the books' own chance.</p></section>`;
+  const e=R.edges||{},er=(x,l)=>x?card(l,`${Math.round(x.win*100)}%`,`${x.n.toLocaleString()} bets · ${x.roi>=0?"+":""}${(x.roi*100).toFixed(1)}% return at the best price`,x.roi>0?"edge-up":"edge-dn"):"";
+  return`<section><div class="simhd"><h3>Against the books' real lines</h3><span class="pm">${R.n.toLocaleString()} closing lines</span></div>
+    <p class="pm" style="margin:4px 0 0">The books' chance is their closing price with the margin removed. It's the bar to beat: books are very good at this.</p>
+    <div class="simgrid">${card("Sim",R.cal.brier.toFixed(3),"Brier score")}${card("Books",R.mkt.brier.toFixed(3),"Brier score")}
+      ${R.blend?card("Sim + books blend",R.blend.brier.toFixed(3),BT.blend?"what the site shows now":"needs 500 lines before the site uses it",R.blend.brier<Math.min(R.mkt.brier,R.cal.brier)?"edge-up":""):""}</div>
+    ${e.cal5||e.cal10||e.blend3?`<p class="pm" style="margin:10px 0 0">Bets where the sim's chance beat the price's chance by the margin shown, taken at the best price:</p>
+    <div class="simgrid">${er(e.cal5,"Sim edge 5%+")}${er(e.cal10,"Sim edge 10%+")}${er(e.blend3,"Blend edge 3%+")}</div>`:""}</section>`;
+}
 function modelView(){
   const intro=`<div class="hero"><div style="min-width:0"><div class="big" id="mtitle">Model check</div>
     <div class="facts"><span>Every simulated chance on the site, tested on games that already happened.</span></div></div></div>`;
@@ -1247,7 +1276,10 @@ function modelView(){
   return intro+`<section><div class="simhd"><h3>Scorecard</h3><span class="pm">${BT.games} games · ${mdDay(BT.days?.[0])} – ${mdDay(BT.days?.[1])} · ${BT.props.toLocaleString()} player lines${BT.local?" · run in this browser":""}</span></div>
     <p class="pm" style="margin:4px 0 0">Each line was judged against what really happened. The score is the average squared miss (Brier score): lower is better, and calling every line 50/50 scores 0.250.</p>
     <div class="simgrid">${card("Sim (what the site shows)",c.toFixed(3),`${better>0?Math.round(better*100)+"% better":Math.round(-better*100)+"% worse"} than last-10 hit rates`,better>0.01?"edge-up":better<-0.01?"edge-dn":"")}
-      ${card("Sim before correction",o.sim.brier.toFixed(3),"raw simulation")}${card("Last-10 hit rate",l.toFixed(3),"how often he cleared it lately")}${card("Coin flip","0.250","50/50 on everything")}</div></section>
+      ${card("Sim before correction",o.sim.brier.toFixed(3),"raw simulation")}${card("Last-10 hit rate",l.toFixed(3),"how often he cleared it lately")}${card("Coin flip","0.250","50/50 on everything")}</div>
+    ${BT.main?(()=>{const M=BT.main,g=M.hitRate*(1-M.hitRate);return`<h3 style="margin-top:14px;font-size:15px">At the line nearest his average</h3>
+      <p class="pm" style="margin:4px 0 0">Lines far from his average are easy for any method. This is the hard one, closest to where books set theirs, so the gaps are smaller and more honest.</p>
+      <div class="simgrid">${card("Sim",M.cal.brier.toFixed(3),`${M.n.toLocaleString()} lines`,M.cal.brier<g-.001?"edge-up":"")}${card("Last-10 hit rate",M.l10.brier.toFixed(3),M.l10.brier>g?"worse than guessing":"")}${card("Always guess the usual",g.toFixed(3),`overs hit ${Math.round(M.hitRate*100)}% of the time`)}</div>`})():""}</section>
   <section><h3>When it says 70%, does it hit 70%?</h3><p class="pm" style="margin:4px 0 8px">Lines grouped by the chance given before the game. Points on the dashed line mean the chance was honest; below it means it was too confident.</p>
     <div class="rellegend"><span><i style="background:var(--accent)"></i>Sim</span><span><i style="background:var(--muted)"></i>Last-10 hit rate</span></div>
     ${relChart([{name:"Last-10 hit rate",c:"var(--muted)",b:BT.buckets.l10},{name:"Sim",c:"var(--accent)",b:BT.buckets.cal}])}
@@ -1258,13 +1290,18 @@ function modelView(){
   <section><h3>By stat</h3><div class="boxw" style="margin-top:8px"><table class="mini"><thead><tr><th>Stat</th><th>Lines</th><th>Went over</th><th>Sim</th><th>Last-10</th></tr></thead><tbody>
     ${Object.entries(BT.byStat||{}).map(([k,v])=>`<tr><td>${SN[k]||k}</td><td class="num">${v.n.toLocaleString()}</td><td class="num">${Math.round(v.hitRate*100)}%</td><td class="num ${v.cal.brier<v.l10.brier?"delta-up":""}">${v.cal.brier.toFixed(3)}</td><td class="num">${v.l10.brier.toFixed(3)}</td></tr>`).join("")}</tbody></table></div>
     <p class="pm" style="margin:6px 0 0">Brier scores, lower is better. Green where the sim beat last-10 hit rates.</p></section>
-  ${gl.cover||gl.over?`<section><h3>Game lines</h3><p class="pm" style="margin:4px 0 0">The sim starts from the closing spread and total, so it should land near a coin flip here. Close to 0.250 means it isn't adding noise.</p>
+  ${realSection(card)}
+  ${BT.minutes?`<section><h3>Minutes</h3><p class="pm" style="margin:4px 0 0">Projected minutes against what each player actually played. Most prop misses start here.</p>
+    <div class="simgrid">${card("Average miss",`${BT.minutes.all.mae.toFixed(1)} min`,`${BT.minutes.all.n.toLocaleString()} player games`)}
+    ${BT.minutes.starters?card("Starters",`${BT.minutes.starters.mae.toFixed(1)} min`,`projected ${BT.minutes.starters.bias>0?"+":""}${BT.minutes.starters.bias.toFixed(1)} on average`):""}
+    ${BT.minutes.bench?card("Bench",`${BT.minutes.bench.mae.toFixed(1)} min`,`projected ${BT.minutes.bench.bias>0?"+":""}${BT.minutes.bench.bias.toFixed(1)} on average`):""}</div></section>`:""}
+  ${gl.cover||gl.over?`<section><h3>Game lines</h3><p class="pm" style="margin:4px 0 0">The sim starts from the closing spread and total. When it leaned away from them it wasn't right more often than a coin flip, so for moneyline, spread and total bets the site shows the books' own chance (margin removed) and uses the sim only for how same-game legs move together.</p>
     <div class="simgrid">${gl.cover?card("Spread",gl.cover.brier.toFixed(3),`${gl.cover.n} games`):""}${gl.over?card("Total",gl.over.brier.toFixed(3),`${gl.over.n} games`):""}</div></section>`:""}
   <section><h3>How it's tested</h3><ul class="pm" style="margin:6px 0 0;padding-left:18px;line-height:1.6">
     <li>Each finished game is replayed with only the game logs from before that day, starting from DraftKings' closing total and spread.</li>
-    <li>Prop lines are set the way books set them: near the player's recent average, plus one line on each side.</li>
-    <li>Players who didn't play are treated as ruled out, standing in for the pregame injury report. Team defense numbers use the season so far, so the replay knows a little more than it would have that morning.</li>
-    <li>The correction is fitted on these same games and gets refitted every update as new games finish.</li></ul>
+    <li>Prop lines are set the way books set them: near the player's recent average, plus one line on each side. Once the archive has the books' real closing lines, those are tested too (above).</li>
+    <li>${BT.injuryReports?`${BT.injuryReports} games use the injury report saved before tip-off; older ones treat players who didn't play as ruled out.`:"Players who didn't play are treated as ruled out, standing in for the pregame injury report until the archive has saved reports."} Team defense numbers use the season so far, so the replay knows a little more than it would have that morning.</li>
+    <li>The sim's settings were tuned on these games (wider spreads around each player's average and more minutes swing made the biggest difference). The correction is refitted every update as new games finish.</li></ul>
     <div style="margin-top:12px">${runBtn}</div></section>`;
 }
 

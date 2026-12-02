@@ -4,3 +4,6 @@ __pycache__/
 # SportsGameOdds API key (local only) and its cached pull
 sgo_key.txt
 site/sgo.json
+
+archive/
+site/archive_live.json

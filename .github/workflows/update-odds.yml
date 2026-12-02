@@ -11,7 +11,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write   # only used to push the `archive` branch
   pages: write
   id-token: write
 
@@ -28,11 +28,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # The archive lives on its own branch, `archive`: every finished game's closing lines and starters
+      # (games.json), and each game's closing prop lines and pregame injury report (props/, injuries/).
+      # It's checked out into ./archive (ignored on main) and committed back at the end of the run.
+      - name: Get the archive branch
+        continue-on-error: true
+        run: |
+          if git ls-remote --exit-code --heads origin archive > /dev/null; then
+            git fetch --depth=1 origin archive
+            git worktree add --detach archive FETCH_HEAD
+          else
+            git worktree add --detach archive HEAD
+            cd archive && git checkout -q --orphan archive-new && git rm -rfq . && cd ..
+          fi
       - name: Stats, injuries and DraftKings lines (ESPN)
         run: python scripts/build_data.py site/data.json
         env:
-          # the published copy, so closing lines of finished games aren't re-downloaded every run
-          PREV_DATA_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data.json
+          ARCHIVE_DIR: archive
       - name: FanDuel, Polymarket, Kalshi + SportsGameOdds books
         run: python scripts/build_odds.py site/data.json
         env:
@@ -40,9 +52,23 @@ jobs:
           SGO_API_KEY: ${{ secrets.SGO_API_KEY }}
           # last SportsGameOdds pull, published with the site, so runs between pulls can reuse it
           SGO_CACHE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/sgo.json
-      - name: Model check (replay the last two weeks with the simulation)
-        run: node scripts/backtest.js site/data.json site/backtest.json
-        continue-on-error: true   # if it fails, the site keeps working with the uncorrected simulation
+      - name: Save closing prop lines and injury reports of games that tipped off
+        continue-on-error: true
+        run: python scripts/archive.py site/data.json archive
+        env:
+          # the live snapshot published by the previous run
+          LIVE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/archive_live.json
+      - name: Model check (replay this season with the simulation)
+        run: node scripts/backtest.js site/data.json site/backtest.json archive
+        continue-on-error: true   # if it fails, the site keeps working with the last published check
+      - name: Commit the archive
+        continue-on-error: true
+        run: |
+          cd archive
+          git add -A
+          if git diff --cached --quiet; then echo "archive unchanged"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Archive $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q origin HEAD:refs/heads/archive
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

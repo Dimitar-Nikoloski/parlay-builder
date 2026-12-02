@@ -35,56 +35,103 @@
   function nbDraw(mu, phi, r, nz) { if (!(mu > 0)) return 0; if (phi <= 1.05) return poisDraw(mu, r, nz); return poisDraw(gammaDraw(mu / (phi - 1), r, nz) * (phi - 1), r, nz) }
   const isOutInj = i => !!i && /out|doubtful|suspen/i.test(i.status || "");
 
+  /* Settings the model check tunes (scripts/backtest.js reports them; see tune() below). */
+  // Tuned Dec 2 2026 on 263 replayed games (Oct-Dec): log loss 0.6346 -> 0.630. The wider spreads did most of it.
+  const PARAMS = {
+    recW: 0.65,      // per-minute rates: weight on the last 20 games (rest on the season)
+    decay: 0.90,     // how fast older games fade in those 20
+    minRecW: 0.50,   // minutes: weight on recent games (rest on the season average)
+    minNoise: 0.22,  // game-to-game swing in minutes
+    phiScale: 1.5,   // widens (>1) or narrows (<1) each stat's spread around its average
+    share: 0.6,      // how strongly teammates' points pull against each other
+    pace: 0.055, teamSh: 0.035,
+    role: 1,         // 1 = project minutes from games in his current role (starter or bench)
+    b2b: 0.04,       // starters lose this share of minutes on the second night of a back-to-back
+    split: 1,        // 1 = when a teammate is ruled out, give his minutes to whoever picked them up before
+    splitUse: 0,     // 1 = also raise their scoring rate by how they scored without him
+  };
+
+  const dayBefore = d => { const t = new Date(d + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10) };
+  /* how a player did in games a teammate missed vs games they both played (this season) */
+  function withoutSplit(y, x) {
+    const xd = new Set(x.log.filter(g => g.min > 0).map(g => g.d));
+    const yl = y.log.filter(g => g.min > 0).slice(0, 45), wo = yl.filter(g => !xd.has(g.d)), w = yl.filter(g => xd.has(g.d));
+    if (wo.length < 3 || w.length < 3) return null;
+    const m = a => a.reduce((t, g) => t + g.min, 0) / a.length, r = a => a.reduce((t, g) => t + g.pts + 1.5 * g.ast, 0) / Math.max(1, a.reduce((t, g) => t + g.min, 0));
+    return { n: wo.length, dMin: m(wo) - m(w), ratio: r(wo) / Math.max(1e-6, r(w)) };
+  }
+
   /* one team's rotation: expected minutes, per-minute rates and how streaky each stat is.
-     roster: players with .log (newest first), .min and season averages; dv: the opponent's defense-vs-stat. */
-  function simTeam(roster, dv, expPts, injOf) {
-    dv = dv || {};
+     roster: players with .log (newest first), .min and season averages; dv: the opponent's defense-vs-stat;
+     day: game date YYYY-MM-DD (for back-to-backs). */
+  function simTeam(roster, dv, expPts, injOf, P, day) {
+    dv = dv || {}; P = P || PARAMS;
     const dates = [...new Set(roster.flatMap(p => p.log.slice(0, 12).map(g => g.d)))].sort().reverse().slice(0, 10);
+    const b2b = !!(day && dates[0] === dayBefore(day));
     const playedIn = (p, ds) => ds.length ? ds.filter(d => p.log.some(g => g.d === d && g.min > 0)).length / ds.length : 0;
-    const ps = []; let freed = 0;
+    const ps = [], outs = []; let freed = 0;
     for (const p of roster) {
-      const L = p.log.filter(g => g.min > 0).slice(0, 20); if (L.length < 3) continue;
-      let ws = 0, mw = 0; L.slice(0, 10).forEach((g, i) => { const w = Math.pow(.85, i); ws += w; mw += w * g.min });
-      let mins = 0.75 * mw / ws + 0.25 * (+p.min || mw / ws);
+      const L0 = p.log.filter(g => g.min > 0), L = L0.slice(0, 20); if (L.length < 3) continue;
+      // minutes: from recent games in the role he's in now (starting or off the bench), when that's known
+      let Lm = L0.slice(0, 10); const role = L0[0].st;
+      if (P.role && role != null) { const same = L0.slice(0, 15).filter(g => g.st === role); if (same.length >= 3) Lm = same.slice(0, 10) }
+      let ws = 0, mw = 0; Lm.forEach((g, i) => { const w = Math.pow(.85, i); ws += w; mw += w * g.min });
+      let mins = P.minRecW * mw / ws + (1 - P.minRecW) * (+p.min || mw / ws);
+      if (b2b && mins >= 28) mins *= 1 - P.b2b;
       const inj = injOf(p);
-      if (isOutInj(inj)) { freed += mins * playedIn(p, dates.slice(0, 5)); continue }  // only minutes he'd actually been playing lately
+      if (isOutInj(inj)) { const sh = playedIn(p, dates.slice(0, 5)); if (sh > 0) { freed += mins * sh; outs.push({ p, mins: mins * sh }) } continue }
       // deep bench guys sit some nights; anyone who played the last 3 is a regular
       let avail = playedIn(p, dates); if (playedIn(p, dates.slice(0, 3)) === 1) avail = 1;
       if (inj) avail *= 0.9;
       if (mins < 6 || avail < .3) continue;
-      const rate = {}, phi = {}, w = L.map((g, i) => Math.pow(.93, i));
+      const rate = {}, phi = {}, w = L.map((g, i) => Math.pow(P.decay, i));
       for (const s of ST) {
         let a = 0, b = 0; L.forEach((g, i) => { a += w[i] * g[s]; b += w[i] * g.min });
-        const rec = b ? a / b : 0, sea = +p.min ? (+p[s] || 0) / p.min : rec; rate[s] = 0.65 * rec + 0.35 * sea;
+        const rec = b ? a / b : 0, sea = +p.min ? (+p[s] || 0) / p.min : rec; rate[s] = P.recW * rec + (1 - P.recW) * sea;
         let v = 0, m = 0; L.forEach(g => { const e = rate[s] * g.min; v += (g[s] - e) ** 2; m += e });
-        phi[s] = Math.min(s === "pts" ? 6 : 3.5, Math.max(s === "pts" ? 1.6 : 1, m > 0 ? v / m : 1));
+        phi[s] = P.phiScale * Math.min(s === "pts" ? 6 : 3.5, Math.max(s === "pts" ? 1.6 : 1, m > 0 ? v / m : 1));
       }
       ps.push({ p, mins, avail, rate, phi, inj });
     }
-    if (freed > 0) { const tot = ps.reduce((t, q) => t + q.mins * q.avail, 0); for (const q of ps) q.mins = Math.min(40, q.mins + 0.8 * freed * q.mins / tot) }
+    // teammates ruled out who'd been playing: hand their minutes (and some usage) to whoever picked them up before
+    if (freed > 0) {
+      let left = freed;
+      if (P.split) for (const x of outs) {
+        if (x.mins < 15) continue;   // only real rotation players leave a hole worth modelling
+        const adds = [];
+        for (const q of ps) { const s = withoutSplit(q.p, x.p); if (!s) continue; const f = s.n / (s.n + 6);
+          adds.push({ q, add: Math.max(0, s.dMin) * f, u: 1 + (s.ratio - 1) * f }) }
+        const tot = adds.reduce((t, a) => t + a.add, 0), cap = tot > x.mins ? x.mins / tot : 1;   // never hand out more than he played
+        for (const a of adds) { a.q.mins += a.add * cap; if (P.splitUse) { const u = Math.max(.92, Math.min(1.15, a.u)); a.q.rate.pts *= u; a.q.rate.ast *= u } }
+        left -= tot * cap;
+      }
+      if (left > 0) { const tot = ps.reduce((t, q) => t + q.mins * q.avail, 0); for (const q of ps) q.mins += 0.8 * left * q.mins / tot }
+      for (const q of ps) q.mins = Math.min(40, q.mins);
+    }
     let sm = ps.reduce((t, q) => t + q.mins * q.avail, 0); if (sm > 240) for (const q of ps) q.mins *= 240 / sm; sm = Math.min(240, sm);
     const cover = sm / 240, target = expPts * cover, S = ps.reduce((t, q) => t + q.rate.pts * q.mins * q.avail, 0);
     const k = S > 0 ? Math.max(.85, Math.min(1.18, target / S)) : 1;
     for (const q of ps) { q.rate.pts *= k; q.rate.tpm *= Math.sqrt(k) * (dv.tpm || 1); q.rate.ast *= Math.sqrt(k) * (dv.ast || 1);
       q.rate.reb *= dv.reb || 1; q.rate.stl *= dv.stl || 1; q.rate.blk *= dv.blk || 1 }
-    return { ps, cover, k, freed };
+    return { ps, cover, k, freed, b2b };
   }
 
   /* ctx: {A, H, exp:{[A]:pts,[H]:pts}, ...anything else to keep}; rosters/dvp keyed by team (dvp = the OPPONENT's defense) */
-  function simulate(ctx, rosters, dvp, injOf, seed, N) {
+  function simulate(ctx, rosters, dvp, injOf, seed, N, P) {
+    P = P || PARAMS;
     const r = rngOf(seed), nz = mkNorm(r), TT = [ctx.A, ctx.H];
-    const T = {}; for (const t of TT) T[t] = simTeam(rosters[t] || [], dvp[t], ctx.exp[t], injOf);
+    const T = {}; for (const t of TT) T[t] = simTeam(rosters[t] || [], dvp[t], ctx.exp[t], injOf, P, ctx.day);
     const S = { ctx, N, T, pl: {}, score: { [ctx.A]: new Int16Array(N), [ctx.H]: new Int16Array(N) }, cache: {} };
     for (const t of TT) for (const q of T[t].ps) { const o = S.pl[q.p.id] = { q, team: t, min: new Float32Array(N) }; for (const s of ST) o[s] = new Int16Array(N) }
     for (let i = 0; i < N; i++) {
-      const pace = 1 + 0.055 * nz(), sh = { [ctx.A]: 1 + 0.035 * nz(), [ctx.H]: 1 + 0.035 * nz() };
+      const pace = 1 + P.pace * nz(), sh = { [ctx.A]: 1 + P.teamSh * nz(), [ctx.H]: 1 + P.teamSh * nz() };
       const latM = ctx.exp[ctx.H] * pace * sh[ctx.H] - ctx.exp[ctx.A] * pace * sh[ctx.A] + 6 * nz(), blow = Math.max(0, Math.abs(latM) - 12);
       for (const t of TT) {
         let sumX = 0, sumMu = 0, mt = 0, mExp = 0; const tm = T[t], ms = [], oth = [];
         for (const q of tm.ps) {
           mExp += q.mins * q.avail;
           if (q.avail < 1 && r() > q.avail) { ms.push(0); continue }   // didn't get in tonight
-          let m = q.mins * (1 + 0.1 * nz());
+          let m = q.mins * (1 + P.minNoise * nz());
           if (blow) m *= q.mins >= 28 ? 1 - Math.min(.3, blow * .012) : q.mins < 20 ? 1 + Math.min(.5, blow * .025) : 1;
           if (r() < 0.015) m *= 0.2 + 0.5 * r();                       // early exit: injury or foul trouble
           m = Math.max(0, m); ms.push(m); mt += m;
@@ -98,7 +145,7 @@
         });
         // teammates share shots: a team-wide hot or cold draw gets pulled back, so one guy's big night eats into the others'
         tm.ps.forEach(q => { const o = S.pl[q.p.id]; sumX += 3 * o.tpm[i]; sumMu += 3 * q.rate.tpm * o.min[i] * pace * sh[t] });
-        const f = sumX > 0 ? 1.007 * Math.pow(sumMu / sumX, 0.6) : 1; let tot = 0;  // 1.007 undoes the small drag this pull-back adds
+        const f = sumX > 0 ? 1.007 * Math.pow(sumMu / sumX, P.share) : 1; let tot = 0;  // 1.007 undoes the small drag this pull-back adds
         tm.ps.forEach((q, j) => { const o = S.pl[q.p.id]; o.pts[i] = Math.max(3 * o.tpm[i], Math.round((3 * o.tpm[i] + oth[j]) * f)); tot += o.pts[i] });
         S.score[t][i] = Math.max(60, Math.round(tot + ctx.exp[t] * (1 - tm.cover) * pace * sh[t] + 2 * nz()));
       }
@@ -169,46 +216,69 @@
     const q = { id: p.id, name: p.name, team: p.team, log, min: avg("min") }; for (const s of ST) q[s] = avg(s); return q;
   }
   function backtest(data, opt) {
-    opt = opt || {}; const N = opt.N || 2000, onProgress = opt.onProgress;
-    const games = (data.recent || []).filter(g => g.total != null && g.spreadHome != null);
-    const samples = [], gameRows = [], STATS = ["pts", "reb", "ast", "tpm", "pra"];
+    opt = opt || {}; const N = opt.N || 2000, P = opt.P || PARAMS, onProgress = opt.onProgress;
+    const injHist = opt.injHist || {}, propHist = opt.propHist || {};
+    let games = (data.recent || []).filter(g => g.total != null && g.spreadHome != null);
+    if (opt.games) games = games.filter(opt.games);
+    const samples = [], real = [], mins = [], gameRows = [], STATS = ["pts", "reb", "ast", "tpm", "pra"];
+    let usedInj = 0;
+    const norm = n => String(n || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[.'\u2019]/g, "").replace(/\s+(jr|sr|ii|iii|iv)$/, "").trim();
     games.forEach((g, gi) => {
       const day = ymdDash(g.day), A = g.away, H = g.home, rosters = { [A]: [], [H]: [] }, actual = {}, outs = new Set();
+      // the pregame injury report, when the archive has it; otherwise "didn't play" stands in for it
+      const ih = injHist[g.day] && injHist[g.day][g.id], rep = {};
+      if (ih) { usedInj++; for (const i of ih.data || []) rep[norm(i.player)] = i }
       for (const p of data.players) {
         const row = (p.log || []).find(x => x.d === day && (x.opp === A || x.opp === H));
         let team = row ? (row.opp === A ? H : A) : (p.team === A || p.team === H ? p.team : null);
         if (!team) continue;
         const q = asOf(p, day); if (!q || q.log.length < 3) continue;
-        const recentlyPlayed = q.log.slice(0, 5).some(x => x.min > 0);
-        if (!row || !(row.min > 0)) { if (recentlyPlayed && p.team === team) { outs.add(q.id); rosters[team].push(q) } continue }
+        const played = row && row.min > 0;
+        if (ih) { const i = rep[norm(p.name)]; if (i) q._inj = i; if (!played && !i && !q.log.slice(0, 5).some(x => x.min > 0)) continue; rosters[team].push(q); if (played) actual[q.id] = row; continue }
+        if (!played) { if (q.log.slice(0, 5).some(x => x.min > 0) && p.team === team) { outs.add(q.id); rosters[team].push(q) } continue }
         rosters[team].push(q); actual[q.id] = row;
       }
       if (rosters[A].filter(q => actual[q.id]).length < 6 || rosters[H].filter(q => actual[q.id]).length < 6) return;
       const margin = -(+g.spreadHome), total = +g.total;
-      const ctx = { A, H, total, margin, exp: { [H]: (total + margin) / 2, [A]: (total - margin) / 2 } };
+      const ctx = { A, H, total, margin, day, exp: { [H]: (total + margin) / 2, [A]: (total - margin) / 2 } };
       const dv = t => (data.teams[t] && data.teams[t].dvp) || {};
-      const S = simulate(ctx, rosters, { [A]: dv(H), [H]: dv(A) }, p => outs.has(p.id) ? { status: "Out" } : null, "bt|" + g.id, N);
-      // game lines: did the home side cover, did it go over
+      const injOf = ih ? (p => p._inj || null) : (p => outs.has(p.id) ? { status: "Out" } : null);
+      const S = simulate(ctx, rosters, { [A]: dv(H), [H]: dv(A) }, injOf, "bt|" + g.id, N, P);
       let cov = 0, ov = 0; for (let i = 0; i < N; i++) { if (S.score[H][i] - S.score[A][i] > margin) cov++; if (S.score[H][i] + S.score[A][i] > total) ov++ }
       const realM = g.hs - g.as, realT = g.hs + g.as;
       gameRows.push({ id: g.id, day: g.day, A, H, total, margin, as: g.as, hs: g.hs,
         pCover: cov / N, cover: realM === margin ? null : realM > margin ? 1 : 0, pOver: ov / N, over: realT === total ? null : realT > total ? 1 : 0 });
       for (const [id, row] of Object.entries(actual)) {
-        const o = S.pl[id]; if (!o) continue; const q = o.q.p, L10 = q.log.filter(x => x.min > 0).slice(0, 10); if (L10.length < 5) continue;
+        const o = S.pl[id]; if (!o) continue;
+        let sm = 0; for (let i = 0; i < N; i++) sm += o.min[i];
+        mins.push({ proj: sm / N, real: row.min, st: row.st });
+        const q = o.q.p, L10 = q.log.filter(x => x.min > 0).slice(0, 10); if (L10.length < 5) continue;
         for (const s of STATS) {
           const v = x => s === "pra" ? x.pts + x.reb + x.ast : x[s], avg = L10.reduce((t, x) => t + v(x), 0) / L10.length;
           if (avg < (s === "tpm" ? 0.8 : s === "ast" || s === "reb" ? 1.5 : 4)) continue;   // books don't post lines this low
           const base = Math.max(0.5, Math.round(avg) - 0.5), step = Math.max(1, Math.round(avg * 0.25));
           for (const line of [base - step, base, base + step]) {
             if (line < 0.5) continue;
-            const real = v(row); const h = L10.filter(x => v(x) > line).length;
-            samples.push({ g: g.id, pid: id, stat: s, line, main: line === base, sim: lineProb(o, s, "over", line), l10: (h + 1) / (L10.length + 2), hit: real > line ? 1 : 0 });
+            const real_ = v(row); const h = L10.filter(x => v(x) > line).length;
+            samples.push({ stat: s, line, main: line === base, sim: lineProb(o, s, "over", line), l10: (h + 1) / (L10.length + 2), hit: real_ > line ? 1 : 0 });
           }
         }
       }
+      // the sportsbooks' real closing lines, when the archive has them
+      const ph = propHist[g.day] && propHist[g.day][g.id];
+      if (ph) for (const e of Object.values(ph.data || {})) {
+        const o = S.pl[e.pid], row = actual[e.pid]; if (!o || !row || !e.o || !e.u) continue;
+        const books = Object.keys(e.o).filter(k => e.u[k] != null && k !== "pm" && k !== "ks"); if (!books.length) continue;
+        const dec = a => { a = +a; return a > 0 ? 1 + a / 100 : 1 + 100 / Math.abs(a) };
+        const mkt = books.reduce((t, k) => { const po = 1 / dec(e.o[k]), pu = 1 / dec(e.u[k]); return t + po / (po + pu) }, 0) / books.length;
+        const rv = e.stat === "pra" ? row.pts + row.reb + row.ast : e.stat === "pr" ? row.pts + row.reb : e.stat === "pa" ? row.pts + row.ast : e.stat === "ra" ? row.reb + row.ast : row[e.stat];
+        if (rv == null || rv === +e.line) continue;
+        const bo = Math.max(...Object.values(e.o).map(dec)), bu = Math.max(...Object.values(e.u).map(dec));
+        real.push({ stat: e.stat, line: +e.line, sim: lineProb(o, e.stat, "over", +e.line), mkt, hit: rv > +e.line ? 1 : 0, bo, bu });
+      }
       if (onProgress) onProgress(gi + 1, games.length);
     });
-    return summarize(samples, gameRows, games.length);
+    return summarize(samples, gameRows, games.length, { real, mins, usedInj, P });
   }
   function scores(rows, key) {
     let br = 0, ll = 0; for (const r of rows) { const p = Math.min(.99, Math.max(.01, r[key])); br += (p - r.hit) ** 2; ll -= r.hit ? Math.log(p) : Math.log(1 - p) }
@@ -219,7 +289,26 @@
     for (const r of rows) { const b = B[Math.min(9, Math.floor(r[key] * 10))]; b.n++; b.p += r[key]; b.y += r[yKey || "hit"] }
     return B.filter(b => b.n).map(b => ({ lo: b.lo, n: b.n, pred: +(b.p / b.n).toFixed(3), actual: +(b.y / b.n).toFixed(3) }));
   }
-  function summarize(samples, gameRows, nGames) {
+  // logistic regression of the outcome on logit(sim) and logit(market): how much weight each deserves
+  function fitBlend(rows) {
+    let w = [0, 0.5, 0.5];
+    for (let it = 0; it < 30; it++) {
+      const g = [0, 0, 0], Hm = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      for (const r of rows) { const x = [1, logit(r.cal), logit(r.mkt)], q = sigm(w[0] + w[1] * x[1] + w[2] * x[2]), wt = q * (1 - q);
+        for (let i = 0; i < 3; i++) { g[i] += (r.hit - q) * x[i]; for (let j = 0; j < 3; j++) Hm[i][j] += wt * x[i] * x[j] } }
+      const d = solve3(Hm, g); if (!d) break; for (let i = 0; i < 3; i++) w[i] += d[i];
+    }
+    return { a: +w[0].toFixed(4), ws: +Math.max(0, w[1]).toFixed(4), wm: +Math.max(0, w[2]).toFixed(4) };
+  }
+  function solve3(A, b) {
+    const M = A.map((r, i) => [...r, b[i]]);
+    for (let c = 0; c < 3; c++) { let p = c; for (let r = c + 1; r < 3; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r; [M[c], M[p]] = [M[p], M[c]]; if (Math.abs(M[c][c]) < 1e-12) return null;
+      for (let r = 0; r < 3; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k < 4; k++) M[r][k] -= f * M[c][k] } }
+    return [0, 1, 2].map(i => M[i][3] / M[i][i]);
+  }
+  function blendP(bl, cal, mkt) { return bl ? sigm(bl.a + bl.ws * logit(cal) + bl.wm * logit(mkt)) : cal }
+  function summarize(samples, gameRows, nGames, extra) {
+    extra = extra || {};
     if (!samples.length) return { generated: new Date().toISOString().slice(0, 16) + "Z", games: 0, gamesAvailable: nGames, props: 0, calibration: {} };
     const cal = fitCalibration(samples);
     for (const s of samples) s.cal = calibrate(cal, s.stat, "over", s.sim);
@@ -232,20 +321,52 @@
     }
     const confident = th => { const rows = samples.filter(s => s.cal >= th || s.cal <= 1 - th); if (!rows.length) return null;
       const right = rows.filter(s => (s.cal >= th) === !!s.hit).length; return { n: rows.length, right: +(right / rows.length).toFixed(3) } };
-    const gl = k => { const rows = gameRows.filter(r => r[k] != null).map(r => ({ p: r[k === "cover" ? "pCover" : "pOver"], hit: r[k] })); return rows.length ? { n: rows.length, ...scores(rows.map(r => ({ x: r.p, hit: r.hit })), "x"), buckets: buckets(rows.map(r => ({ x: r.p, hit: r.hit })), "x") } : null };
+    const gl = k => { const rows = gameRows.filter(r => r[k] != null).map(r => ({ x: r[k === "cover" ? "pCover" : "pOver"], hit: r[k] })); return rows.length ? { n: rows.length, ...scores(rows, "x"), buckets: buckets(rows, "x") } : null };
+    // minutes: projected vs played
+    const M = extra.mins || [], mm = rows => rows.length ? { n: rows.length, mae: +(rows.reduce((t, r) => t + Math.abs(r.proj - r.real), 0) / rows.length).toFixed(2), bias: +(rows.reduce((t, r) => t + r.proj - r.real, 0) / rows.length).toFixed(2) } : null;
+    const minutes = M.length ? { all: mm(M), starters: mm(M.filter(r => r.st === 1)), bench: mm(M.filter(r => r.st === 0)) } : null;
+    // real closing lines from the archive
+    let realOut = null; const R = extra.real || [];
+    if (R.length) {
+      for (const r of R) r.cal = calibrate(cal, r.stat, "over", r.sim);
+      const blend = R.length >= 300 ? fitBlend(R) : null;
+      for (const r of R) r.blend = blendP(blend, r.cal, r.mkt);
+      const edge = (key, th) => { let n = 0, w = 0, pl = 0;
+        for (const r of R) { const p = r[key], eo = p - 1 / r.bo, eu = (1 - p) - 1 / r.bu;
+          if (eo >= th) { n++; if (r.hit) { w++; pl += r.bo - 1 } else pl -= 1 } else if (eu >= th) { n++; if (!r.hit) { w++; pl += r.bu - 1 } else pl -= 1 } }
+        return n ? { n, win: +(w / n).toFixed(3), roi: +(pl / n).toFixed(3) } : null };
+      realOut = { n: R.length, sim: scores(R, "sim"), cal: scores(R, "cal"), mkt: scores(R, "mkt"), blend: blend ? scores(R, "blend") : null, blendFit: blend,
+        edges: { cal5: edge("cal", .05), cal10: edge("cal", .10), blend3: blend ? edge("blend", .03) : null } };
+    }
     return {
       generated: new Date().toISOString().slice(0, 16) + "Z",
       games: gameRows.length, gamesAvailable: nGames, props: samples.length,
       days: gameRows.length ? [gameRows[0].day, gameRows[gameRows.length - 1].day] : null,
+      injuryReports: extra.usedInj || 0, params: extra.P || PARAMS,
       overall: { sim: scores(samples, "sim"), cal: scores(samples, "cal"), l10: scores(samples, "l10"), coin: { brier: 0.25 } },
+      // only the line nearest his recent average: the hard one, closest to where books set theirs
+      main: (() => { const m = samples.filter(s => s.main); return m.length ? { n: m.length, hitRate: +(m.reduce((t, r) => t + r.hit, 0) / m.length).toFixed(3), sim: scores(m, "sim"), cal: scores(m, "cal"), l10: scores(m, "l10") } : null })(),
       buckets: { sim: buckets(samples, "sim"), cal: buckets(samples, "cal"), l10: buckets(samples, "l10") },
       byStat, confident: { "60": confident(.6), "70": confident(.7), "80": confident(.8) },
-      gameLines: { cover: gl("cover"), over: gl("over") },
-      calibration: cal,
+      gameLines: { cover: gl("cover"), over: gl("over") }, minutes, real: realOut,
+      calibration: cal, blend: realOut && realOut.n >= 500 ? realOut.blendFit : null,
     };
   }
-
-  const api = { ST, rngOf, mkNorm, nbDraw, simulate, simArr, lineProb, hitFn, dist, isOutInj, calibrate, fitCalibration, backtest, asOf };
+  /* settings search: tries each setting a step up and down, keeps whatever lowers the raw sim's log loss */
+  function tune(data, opt) {
+    opt = opt || {}; let P = Object.assign({}, PARAMS, opt.start || {});
+    const steps = opt.steps || { recW: .15, decay: .03, minRecW: .15, minNoise: .05, phiScale: .2, share: .15, b2b: .03 };
+    const lims = { recW: [.2, 1], decay: [.8, 1], minRecW: [.3, 1], minNoise: [.02, .3], phiScale: [.6, 2], share: [0, 1], b2b: [0, .12] };
+    const score = p => { const r = backtest(data, { N: opt.N || 500, P: p, games: opt.games }); return r.overall ? r.overall.sim.logloss : 9 };
+    let best = score(P); const log = [{ P: Object.assign({}, P), ll: best }];
+    for (let round = 0; round < (opt.rounds || 2); round++) for (const k of Object.keys(steps)) for (const dir of [1, -1]) {
+      const v = +(P[k] + dir * steps[k]).toFixed(3); if (v < lims[k][0] || v > lims[k][1]) continue;
+      const Q = Object.assign({}, P, { [k]: v }), s = score(Q); log.push({ k, v, ll: s });
+      if (s < best - 1e-4) { best = s; P = Q; break }
+    }
+    return { P, ll: best, log };
+  }
+  const api = { ST, PARAMS, rngOf, mkNorm, nbDraw, simulate, simArr, lineProb, hitFn, dist, isOutInj, calibrate, fitCalibration, backtest, tune, asOf, blendP };
   root.SwishSim = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
