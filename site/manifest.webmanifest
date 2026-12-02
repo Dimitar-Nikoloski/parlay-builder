@@ -1,0 +1,22 @@
+{
+  "name": "SWISH list",
+  "short_name": "SWISH list",
+  "description": "NBA props, odds from every book, and a parlay builder that picks the legs most likely to hit.",
+  "id": "./",
+  "start_url": "./?source=app",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#0e0f10",
+  "theme_color": "#15171a",
+  "categories": ["sports", "utilities"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Parlay builder", "url": "./?source=app#parlay", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

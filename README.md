@@ -36,6 +36,15 @@ python scripts/build_odds.py site/data.json
 python -m http.server 8000 -d site
 ```
 
+## Install as an app
+
+The site is a progressive web app. Open it on your phone and:
+
+- **iPhone (Safari):** tap Share, then **Add to Home Screen**.
+- **Android (Chrome):** tap **Install app** in the top bar, or menu → **Install app**.
+
+Installed, it opens full screen with a bottom tab bar, pull-to-refresh, swipe-from-the-left-edge to go back, and the last odds stay available offline. App icons are drawn by `scripts/make_icons.py`.
+
 ## Automatic updates
 
 The GitHub Actions workflow rebuilds the data and republishes the site every 10 minutes from about 9am to 2am Eastern.

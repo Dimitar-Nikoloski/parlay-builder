@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>SWISH list</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#15171a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SWISH list">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<script>/* app mode (installed to home screen) is decided before first paint so there's no layout jump */
+if(matchMedia("(display-mode: standalone)").matches||navigator.standalone)document.documentElement.classList.add("app");</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <style>
@@ -309,6 +319,46 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
 .gsi:last-child{border-bottom:0}
 .gsi:hover,.gsi.sel{background:var(--surface-2)}
 .gsempty{padding:12px;color:var(--muted);font-size:13px}
+/* tab icons only show in the installed app */
+nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.installbtn{align-self:center}
+.ptr{position:fixed;left:0;right:0;top:0;z-index:4;display:flex;justify-content:center;pointer-events:none;transform:translateY(-60px);transition:transform .2s}
+.ptr span{margin-top:calc(env(safe-area-inset-top,0px) + 8px);background:var(--fg);color:var(--bg);font:600 12px var(--body);padding:6px 12px;border-radius:999px}
+.ioshint{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;background:var(--surface);border-bottom:1px solid var(--line);padding:8px max(16px,env(safe-area-inset-left,0px))}
+.ioshint svg{vertical-align:-2px}
+@keyframes sheetIn{from{transform:translateY(24px);opacity:.4}to{transform:none;opacity:1}}
+@keyframes fadeIn{from{opacity:.35}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.app .mpanel,.app main>div{animation:none!important}}
+
+/* ===== Installed app: feels like a native app ===== */
+.app{-webkit-tap-highlight-color:transparent}
+.app body{overscroll-behavior-y:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.app input,.app select,.app textarea{-webkit-user-select:text;user-select:text}
+.app button,.app .tap,.app .click{touch-action:manipulation}
+.app :is(button,.tap,.click):active{opacity:.75;transform:scale(.985);transition:transform .06s}
+.app .installbtn{display:none!important}
+.app .mast .meta{display:none}
+.app header{display:contents}
+.app .mast{position:sticky;top:0;z-index:6;padding-top:env(safe-area-inset-top,0px)}
+.app body::before{display:none}
+:root.app{padding-top:0}
+.app nav{position:fixed;left:0;right:0;bottom:0;z-index:25;margin:0;display:grid;grid-template-columns:repeat(5,1fr);gap:0;
+  background:var(--mast);border-top:1px solid var(--line);padding:4px max(6px,env(safe-area-inset-left,0px)) calc(4px + env(safe-area-inset-bottom,0px)) max(6px,env(safe-area-inset-right,0px));overflow:visible}
+.app nav button{display:flex;flex-direction:column;align-items:center;gap:2px;font:500 10.5px var(--body);padding:6px 0 4px;border:0;color:color-mix(in srgb,var(--mast-fg) 55%,transparent)}
+.app nav button[aria-selected="true"]{color:var(--accent);border:0}
+.app nav .ti{display:block}
+.app nav .xl{display:none}
+.app nav button{position:relative}
+.app nav .count{position:absolute;top:1px;left:calc(50% + 6px);margin:0;background:var(--accent);color:var(--accent-ink);border-radius:999px;padding:0 5px;font-size:10px;line-height:16px;opacity:1}
+.app .dockw{position:fixed;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom,0px));z-index:20;margin:0;max-width:none;background:transparent;border:0;box-shadow:none;padding:0 10px 8px}
+.app .docktog{box-shadow:0 6px 20px color-mix(in srgb,#000 35%,transparent);background:var(--surface);border-color:var(--line)}
+.app body{padding-bottom:calc(130px + env(safe-area-inset-bottom,0px))}
+.app main>div:not([hidden]){animation:fadeIn .18s ease-out}
+/* detail pages open as full-screen sheets */
+.app .modal{padding:0;background:var(--bg);overscroll-behavior:contain;z-index:30}
+.app .mpanel{max-width:none;min-height:100%;border:0;border-radius:0;animation:sheetIn .22s cubic-bezier(.2,.8,.2,1)}
+.app .mbar{top:0;border-radius:0;padding-top:calc(10px + env(safe-area-inset-top,0px))}
+.app .gsr{position:fixed;left:10px;right:10px;top:auto;max-height:60vh}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -343,12 +393,13 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
     </div>
     <div class="search"><input type="search" id="gsearch" placeholder="Search players or teams" autocomplete="off" spellcheck="false"
       role="combobox" aria-expanded="false" aria-controls="gsr" aria-label="Search players or teams"><div id="gsr" class="gsr" role="listbox" hidden></div></div>
+    <button class="btn sm installbtn" id="installBtn" hidden>Install app</button>
     <nav role="tablist">
-      <button role="tab" aria-selected="true" data-tab="slate">Slate</button>
-      <button role="tab" aria-selected="false" data-tab="odds">Odds screen</button>
-      <button role="tab" aria-selected="false" data-tab="props">Prop lab</button>
-      <button role="tab" aria-selected="false" data-tab="teams">Teams</button>
-      <button role="tab" aria-selected="false" data-tab="slip">Parlays<span class="count" id="legCount">0</span></button>
+      <button role="tab" aria-selected="true" data-tab="slate"><svg class="ti" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14v12H3zM3 9h14M7 3v4M13 3v4"/></svg><span>Slate</span></button>
+      <button role="tab" aria-selected="false" data-tab="odds"><svg class="ti" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12M14 3v4M9 8v4M12 13v4"/></svg><span>Odds<span class="xl"> screen</span></span></button>
+      <button role="tab" aria-selected="false" data-tab="props"><svg class="ti" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16V9M8 16V5M12 16v-6M16 16V7M3 17h14"/></svg><span>Prop lab</span></button>
+      <button role="tab" aria-selected="false" data-tab="teams"><svg class="ti" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l6 2v5c0 3.5-2.6 6-6 7-3.4-1-6-3.5-6-7V5z"/></svg><span>Teams</span></button>
+      <button role="tab" aria-selected="false" data-tab="slip"><svg class="ti" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h12v12l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5zM7 8h6M7 11h4"/></svg><span>Parlays<span class="count" id="legCount">0</span></span></button>
     </nav>
   </div>
  </div>
@@ -360,6 +411,8 @@ footer{color:var(--muted);font-size:12px;padding-block:24px;border-top:1px solid
   </div>
 </header>
 
+<div class="ptr" id="ptr" aria-hidden="true"><span id="ptrTxt">Pull to refresh</span></div>
+<div class="ioshint" id="iosHint" hidden><span>Install SWISH list: tap <b>Share</b> <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M10 13V3M6 7l4-4 4 4M5 10v7h10v-7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> then <b>Add to Home Screen</b>.</span><button class="x" id="iosHintX" aria-label="Dismiss">×</button></div>
 <main class="wrap">
   <div id="p-slate">
     <div class="srcs" id="srcs"></div>
@@ -496,6 +549,7 @@ function spark(p,s,line,side){
 /* ---------- legs ---------- */
 const inActive=k=>P().legs.some(l=>l.key===k);
 function toggleKey(key,fallback){
+  try{navigator.vibrate&&navigator.vibrate(8)}catch(_){}
   const L=P().legs;const i=L.findIndex(l=>l.key===key);
   if(i>=0)L.splice(i,1);else if(MK[key])L.push({key});else if(fallback)L.push(fallback);
   save();renderAll();
@@ -1028,14 +1082,23 @@ document.addEventListener("click",e=>{
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#modal").hidden)closeModal()});
 $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal()});
 
-function renderAll(){renderHot();renderGames();renderOdds();renderProps();renderSlip();renderDock();if(!$("#modal").hidden)renderRoute()}
+let curTab="slate";
+try{const t=localStorage.getItem("pb-tab");if(["slate","odds","props","teams","slip"].includes(t))curTab=t}catch(_){}
+function renderTab(n){if(!D)return;
+  if(n==="slate"){renderHot();renderGames()}else if(n==="odds")renderOdds();else if(n==="props")renderProps();else if(n==="teams")renderTeams();else if(n==="slip")renderSlip()}
+function renderSlipMeta(){$("#legCount").textContent=parlays.reduce((t,p)=>t+p.legs.length,0);
+  $("#activeSel").innerHTML=parlays.map((p,i)=>`<option value="${i}" ${i===active?"selected":""}>${esc(p.name)} (${p.legs.length} legs)</option>`).join("")}
+function showTab(n){curTab=n;document.querySelectorAll("nav button[data-tab]").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===n));
+  ["slate","odds","props","teams","slip"].forEach(x=>$("#p-"+x).hidden=x!==n);try{localStorage.setItem("pb-tab",n)}catch(_){}}
+/* re-draw only what's on screen: the open tab, the parlay bar and any open page */
+function renderAll(){renderSlipMeta();renderDock();renderTab(curTab);if(!$("#modal").hidden)renderRoute()}
 
 /* ---------- events ---------- */
 function newParlay(){parlays.push({name:`Parlay ${parlays.length+1}`,legs:[]});active=parlays.length-1;save();renderAll()}
 document.addEventListener("click",e=>{
   const t=e.target.closest("button");if(!t)return;
-  if(t.dataset.tab){document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b===t));
-    ["slate","odds","props","teams","slip"].forEach(n=>$("#p-"+n).hidden=n!==t.dataset.tab);try{localStorage.setItem("pb-tab",t.dataset.tab)}catch(_){}window.scrollTo(0,0);return}
+  if(t.dataset.tab){const n=t.dataset.tab;if(n===curTab){window.scrollTo({top:0,behavior:"smooth"});return}
+    showTab(n);renderTab(n);window.scrollTo(0,0);return}
   if(t.dataset.stat){stat=t.dataset.stat;renderProps();return}
   if(t.dataset.otype){oType=t.dataset.otype;oLimit=150;renderOdds();return}
   if(t.id==="oMoreBtn"){oLimit+=300;renderOdds();return}
@@ -1101,11 +1164,45 @@ function load(){
     $("#gameSel").innerHTML='<option value="">All games</option>'+gopts;$("#oGame").innerHTML='<option value="">All games</option>'+gopts;
     $("#gameSel").value=gv;$("#oGame").value=ov;
     if(firstLoad)$("#oStat").innerHTML+=STATS.map(([k,l])=>`<option value="${k}">${l}</option>`).join("");
-    const y=window.scrollY;renderSources();renderAll();renderTeams();updateMeta();window.scrollTo(0,y);renderRoute();
-    if(firstLoad){firstLoad=false;try{const tab=localStorage.getItem("pb-tab");if(tab)document.querySelector(`[data-tab="${tab}"]`)?.click()}catch(_){}}
+    if(firstLoad)showTab(curTab);
+    const y=window.scrollY;renderSources();renderAll();updateMeta();window.scrollTo(0,y);renderRoute();
+    firstLoad=false;
   }).catch(err=>{if(firstLoad)$("#meta").textContent="Couldn't load the slate data. Reload the page to try again."});
 }
 load();
+
+/* ---------- progressive web app ---------- */
+const isApp=document.documentElement.classList.contains("app");
+if("serviceWorker" in navigator&&location.protocol!=="file:"){
+  window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").then(r=>{
+    document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")r.update().catch(()=>{})});
+  }).catch(()=>{}));
+}
+let installEvt=null;
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvt=e;$("#installBtn").hidden=false});
+$("#installBtn").addEventListener("click",()=>{if(!installEvt)return;installEvt.prompt();installEvt.userChoice.finally(()=>{installEvt=null;$("#installBtn").hidden=true})});
+window.addEventListener("appinstalled",()=>{$("#installBtn").hidden=true});
+// iPhone/iPad Safari has no install prompt: show a one-time hint
+try{const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)&&!isApp;if(ios&&!localStorage.getItem("pb-ioshint"))$("#iosHint").hidden=false}catch(_){}
+$("#iosHintX").addEventListener("click",()=>{$("#iosHint").hidden=true;try{localStorage.setItem("pb-ioshint","1")}catch(_){}});
+
+// pull down at the top of the page to refresh odds (the installed app has no browser reload)
+(()=>{let y0=null,pulling=false;const ptr=$("#ptr"),txt=$("#ptrTxt");
+  addEventListener("touchstart",e=>{if(!$("#modal").hidden||window.scrollY>0||e.touches.length>1){y0=null;return}y0=e.touches[0].clientY;pulling=false},{passive:true});
+  addEventListener("touchmove",e=>{if(y0==null)return;const dy=e.touches[0].clientY-y0;if(dy<=0){ptr.style.transform="";return}
+    pulling=dy>70;ptr.style.transform=`translateY(${Math.min(dy,90)-60}px)`;txt.textContent=pulling?"Release to refresh":"Pull to refresh"},{passive:true});
+  addEventListener("touchend",()=>{if(y0==null)return;y0=null;
+    if(!pulling){ptr.style.transform="";return}
+    txt.textContent="Refreshing…";ptr.style.transform="translateY(20px)";
+    const before=lastStamp;load().finally(()=>{txt.textContent=lastStamp!==before?"Updated":"Already up to date";setTimeout(()=>ptr.style.transform="",900)})});
+})();
+
+// swipe in from the left edge to go back from a player/game/parlay page
+(()=>{let x0=null,y0=null;
+  addEventListener("touchstart",e=>{const t=e.touches[0];if($("#modal").hidden||t.clientX>28){x0=null;return}x0=t.clientX;y0=t.clientY},{passive:true});
+  addEventListener("touchend",e=>{if(x0==null)return;const t=e.changedTouches[0];
+    if(t.clientX-x0>80&&Math.abs(t.clientY-y0)<60){history.length>1?history.back():closeModal()}x0=null},{passive:true});
+})();
 setInterval(()=>{if(document.visibilityState==="visible"&&!document.activeElement?.matches("input"))load();else updateMeta()},REFRESH_MS);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&D&&Date.now()-new Date(D.oddsAt)>REFRESH_MS)load()});
 </script>
