@@ -449,6 +449,23 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
   .bb-hit{margin-left:0;flex:1 1 0;min-width:0}
   .srarrow{display:none}
 }
+.bb-dd{position:relative}
+.bb-ddbtn{display:inline-flex;align-items:baseline;gap:6px;background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px 12px 8px 14px;cursor:pointer;font:inherit}
+.bb-ddbtn b{font:800 22px/1 var(--display);letter-spacing:-.01em}
+.bb-ddbtn small{font:600 11px var(--mono);color:var(--muted);text-transform:uppercase}
+.bb-ddbtn .car{font-size:11px;color:var(--muted);margin-left:4px}
+.bb-ddbtn[aria-expanded="true"]{border-color:var(--accent)}
+.bb-menu{position:absolute;left:0;top:calc(100% + 6px);z-index:40;width:280px;max-height:320px;overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 16px 36px color-mix(in srgb,#000 40%,transparent);padding:4px}
+.bb-opt{display:grid;grid-template-columns:56px 18px 64px 1fr;align-items:center;gap:6px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--fg);font:inherit;cursor:pointer;text-align:left}
+.bb-opt b{font:700 16px var(--mono)}
+.bb-opt .st{color:var(--accent)}
+.bb-opt .hr{min-width:0;font-size:11px}
+.bb-opt .pr{font:600 13px var(--mono);text-align:right;white-space:nowrap}
+.bb-opt .pr small{font-size:10px;color:var(--muted);font-weight:500}
+.bb-opt:hover,.bb-opt:focus{background:var(--surface-2);outline:none}
+.bb-opt.sel{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+@media (max-width:700px){.bb-dd{flex:1 1 40%}.bb-ddbtn{width:100%;justify-content:center}.bb-menu{width:min(300px,calc(100vw - 40px));right:0;left:auto}}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -1122,8 +1139,11 @@ function playerView(p){
       return`<div class="betbar">
       <label class="bb-sel bb-book" title="Sportsbook"><select data-mbook aria-label="Sportsbook">
         <option value="best" ${mBook==="best"?"selected":""}>Best price</option>${booksHere.map(s=>`<option value="${s}" ${mBook===s?"selected":""}>${esc(srcName(s))}</option>`).join("")}</select></label>
-      <label class="bb-sel bb-line" title="Line"><select id="mLineSel" data-mlinesel aria-label="Line">${lineRange(p,mStat,alts).map(ln=>{const o2=priceAt(ln,side),h2=hrAt(log.slice(0,10),ln);
-        return`<option value="${ln}" ${ln===line?"selected":""}>${ln} ${SL[mStat]}${ln===mainL&&bookLine(p,mStat)!=null?" ★":""} · L10 ${h2.t}${o2?` · ${fmtAm(o2.m.prices[o2.b])}`:""}</option>`}).join("")}</select></label>
+      <div class="bb-dd">
+        <button class="bb-ddbtn" data-mlinedd aria-haspopup="listbox" aria-expanded="false" aria-label="Line ${line} ${SL[mStat]}"><b>${line}</b><small>${STATS.find(x=>x[0]===mStat)[1]}</small><span class="car" aria-hidden="true">▾</span></button>
+        <div class="bb-menu" role="listbox" hidden>${lineRange(p,mStat,alts).map(ln=>{const o2=priceAt(ln,side),h2=hrAt(log.slice(0,10),ln),main=ln===mainL&&bookLine(p,mStat)!=null;
+          return`<button class="bb-opt${ln===line?" sel":""}" role="option" aria-selected="${ln===line}" data-mline="${ln}"><b>${ln}</b><span class="st">${main?"★":""}</span><span class="hr ${hrCls(h2.r)}">${h2.t}</span><span class="pr">${o2?`${fmtAm(o2.m.prices[o2.b])} <small>${srcShort[o2.b]}</small>`:'<small>no line</small>'}</span></button>`}).join("")}</div>
+      </div>
       <button class="bb-side ${side==="over"?"on over":""}" data-mside="over" aria-pressed="${side==="over"}">O <b>${ov&&ov.am!=null?fmtAm(ov.am):"–"}</b>${ov&&ov.b&&mBook==="best"?`<small>${srcShort[ov.b]}</small>`:""}</button>
       <button class="bb-side ${side==="under"?"on under":""}" data-mside="under" aria-pressed="${side==="under"}">U <b>${un&&un.am!=null?fmtAm(un.am):"–"}</b>${un&&un.b&&mBook==="best"?`<small>${srcShort[un.b]}</small>`:""}</button>
       <button class="bb-pick ${picked?"on":""}" data-mpick>${picked?"✓ Picked":"<span aria-hidden=\"true\">◎</span> Pick"}</button>
@@ -1255,6 +1275,13 @@ function renderRoute(){
 function openRoute(r){if(location.hash.slice(1)!==r){location.hash=r}else renderRoute()}
 function closeModal(){if(location.hash){history.pushState("",document.title,location.pathname+location.search)}renderRoute()}
 window.addEventListener("hashchange",renderRoute);
+function openLineMenu(force){const m=document.querySelector("#mbody .bb-menu"),b=document.querySelector("#mbody .bb-ddbtn");if(!m)return;
+  const open=force||m.hidden;m.hidden=!open;b.setAttribute("aria-expanded",open);
+  if(open){const sel=m.querySelector(".sel");if(sel)m.scrollTop=sel.offsetTop-m.clientHeight/2+sel.clientHeight/2;(sel||m.querySelector(".bb-opt"))?.focus({preventScroll:true})}}
+document.addEventListener("click",e=>{const m=document.querySelector("#mbody .bb-menu");if(m&&!m.hidden&&!e.target.closest(".bb-dd"))openLineMenu(false)||(m.hidden=true)});
+document.addEventListener("keydown",e=>{const m=document.querySelector("#mbody .bb-menu");if(!m||m.hidden)return;
+  if(e.key==="Escape"){e.stopPropagation();m.hidden=true;document.querySelector("#mbody .bb-ddbtn")?.focus()}
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const os=[...m.querySelectorAll(".bb-opt")],i=os.indexOf(document.activeElement);os[Math.max(0,Math.min(os.length-1,i+(e.key==="ArrowDown"?1:-1)))]?.focus()}},true);
 function setMLine(v){const id=location.hash.startsWith("#player-")?location.hash.slice(8):null;if(!id||isNaN(v))return;mLines[id+"|"+mStat]=v;renderRoute()}
 document.addEventListener("click",e=>{                // alt-line table rows
   if(e.target.closest(".pc,button"))return;const r=e.target.closest("tr[data-mline]");if(r)setMLine(+r.dataset.mline)});
@@ -1303,7 +1330,8 @@ document.addEventListener("click",e=>{
   if(t.dataset.mstat){mStat=t.dataset.mstat;renderRoute();return}
   if(t.dataset.mh2h!==undefined){mH2H=!mH2H;renderRoute();return}
   if(t.dataset.mside){mSide=t.dataset.mside;renderRoute();return}
-  if(t.dataset.malt){mStat=t.dataset.malt;renderRoute();const sel=$("#mLineSel");if(sel){sel.focus();try{sel.showPicker&&sel.showPicker()}catch(_){}}return}
+  if(t.dataset.malt){mStat=t.dataset.malt;renderRoute();openLineMenu(true);return}
+  if(t.dataset.mlinedd!==undefined){openLineMenu();return}
   if(t.dataset.mscroll!==undefined){const sc=$("#statScroll");if(sc)sc.scrollBy({left:Math.max(160,sc.clientWidth*.7),behavior:"smooth"});return}
   if(t.dataset.mpick!==undefined){const id=location.hash.slice(8),p=D.players.find(x=>x.id===id);if(!p)return;
     const line=mLines[p.id+"|"+mStat]??lineFor(p,mStat),k=propKey(p,mStat,mSide,line),h=hits(p,mStat,line,10,mSide);
