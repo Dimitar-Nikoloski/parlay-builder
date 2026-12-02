@@ -405,6 +405,12 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
   .qpphone{display:block;padding-block:10px;background:var(--surface);border-bottom:1px solid var(--line)}
   .qpgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+.daytabs{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 0 14px}
+.daytabs::-webkit-scrollbar{display:none}
+.daytab{flex:1 0 auto;min-width:120px;display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:8px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);color:var(--fg);font:inherit;cursor:pointer;text-align:left}
+.daytab b{font:700 15px var(--display)}
+.daytab small{font-size:11px;color:var(--muted)}
+.daytab[aria-selected="true"]{border-color:var(--accent);box-shadow:inset 0 -3px 0 var(--accent)}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -462,9 +468,10 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 <div class="ioshint" id="iosHint" hidden><span>Install SWISH list: tap <b>Share</b> <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M10 13V3M6 7l4-4 4 4M5 10v7h10v-7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> then <b>Add to Home Screen</b>.</span><button class="x" id="iosHintX" aria-label="Dismiss">×</button></div>
 <main class="wrap">
   <div id="p-slate">
+    <div class="daytabs" id="dayTabs" role="tablist" aria-label="Game day"></div>
     <div class="srcs" id="srcs"></div>
     <section>
-      <h2>Best hit rates tonight</h2>
+      <h2>Best hit rates <span id="hotDay">tonight</span></h2>
       <p class="sub">Props the player cleared in at least 8 of his last 10 games, at a line a book or exchange is actually offering. The price shown is the best one available.</p>
       <div class="hot" id="hot"></div>
     </section>
@@ -491,7 +498,7 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 
   <div id="p-props" hidden>
     <h2>Prop lab</h2>
-    <p class="sub">Rotation players (18+ minutes) on tonight's slate. The line starts at the most common line the books are offering; type any line to recheck the hit rates. Bars show the last 10 games, newest on the right; orange cleared the line.</p>
+    <p class="sub">Rotation players (18+ minutes) with a game in the next few days. The line starts at the most common line the books are offering; type any line to recheck the hit rates. Bars show the last 10 games, newest on the right; orange cleared the line.</p>
     <div class="controls">
       <div class="ctl"><span class="lbl">Stat</span><div class="seg" id="statSeg"></div></div>
       <div class="ctl"><label class="lbl" for="gameSel">Game</label><select id="gameSel"><option value="">All games</option></select></div>
@@ -571,11 +578,22 @@ const lineFor=(p,s)=>lines[p.id+"|"+s]??bookLine(p,s)??defLine(val(p,s));
 function hits(p,s,line,n,side){const L=(p.log||[]).slice(0,n);if(!L.length)return{h:0,n:0,r:null};
   const h=L.filter(g=>side==="under"?val(g,s)<line:val(g,s)>line).length;return{h,n:L.length,r:h/L.length}}
 const avgN=(p,s,n)=>{const L=(p.log||[]).slice(0,n);return L.length?L.reduce((t,g)=>t+val(g,s),0)/L.length:null};
-const gameOf=t=>D.games.find(g=>g.away.abbr===t||g.home.abbr===t);
+/* a team's next game that hasn't finished (falls back to its last one) */
+const gameOf=t=>{const gs=D.games.filter(g=>g.away.abbr===t||g.home.abbr===t);return gs.find(g=>g.state!=="post")||gs[gs.length-1]};
+const ymd=d=>{const x=new Date(d);return x.getFullYear()+String(x.getMonth()+1).padStart(2,"0")+String(x.getDate()).padStart(2,"0")};
+function dayLabel(day,long){const dt=new Date(+day.slice(0,4),+day.slice(4,6)-1,+day.slice(6,8)),today=ymd(Date.now()),tmr=ymd(Date.now()+864e5);
+  const md=dt.toLocaleDateString([], {month:"short",day:"numeric"});
+  if(day===today)return long?`Today · ${md}`:"Today";if(day===tmr)return long?`Tomorrow · ${md}`:"Tomorrow";
+  return dt.toLocaleDateString([], {weekday:"short"})+(long?` · ${md}`:"")}
+let slateDay=null;
+function defaultDay(){const ds=D.days||[...new Set(D.games.map(g=>g.day))];return ds.find(d=>D.games.some(g=>g.day===d&&g.state==="pre"))||ds[0]}  // first day that still has games to bet
+const dayGames=()=>D.games.filter(g=>g.day===slateDay);
+const gameStatus=g=>g.state==="post"?`Final · ${g.away.abbr} ${g.away.score} – ${g.home.score} ${g.home.abbr}`:g.state==="in"?`Live · ${g.status}`:"";
 const oppOf=t=>{const g=gameOf(t);if(!g)return null;return g.away.abbr===t?{opp:g.home.abbr,at:"@",g}:{opp:g.away.abbr,at:"vs",g}};
 const injOf=name=>D.injuries.find(i=>i.player===name);
 const injPill=i=>!i?"":`<span class="pill ${/out/i.test(i.status)?"p-out":"p-q"}" title="${esc(i.detail)}">${esc(i.status)}</span>`;
-const fmtTime=d=>new Date(d).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+/* "7:00 PM" for today's games, "Wed 7:30 PM" for later ones */
+const fmtTime=d=>{const t=new Date(d).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});return ymd(d)===ymd(Date.now())?t:new Date(d).toLocaleDateString([], {weekday:"short"})+" "+t};
 const propKey=(p,s,side,line)=>`prop|${normName(p.name)}|${s}|${side}|${+line}`;
 const PUNCT=new RegExp("[.'"+String.fromCharCode(0x2019)+"]","g");
 function normName(n){return n.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(PUNCT,"").trim().replace(/\s+(jr|sr|ii|iii|iv)$/,"").replace(/\s+/g," ")}
@@ -607,7 +625,7 @@ function legInfo(l){
   const m=MK[l.key];
   const tip=gid=>{const g=D.games.find(x=>x.id===gid);return g?" · "+fmtTime(g.date):""};
   if(m)return{label:m.label,sub:(m.sub||"")+tip(m.game),prices:m.prices,game:m.game,prob:modelProb(m),manual:false,pid:m.pid};
-  if(l.odds==null)return{label:l.label||"Leg from an earlier day",sub:(l.sub?l.sub+" · ":"")+"game no longer on the board",prices:{},game:null,prob:null,manual:false,expired:true};
+  if(l.odds==null)return{label:l.label||"Leg no longer listed",sub:(l.sub?l.sub+" · ":"")+"game started or finished",prices:{},game:null,prob:null,manual:false,expired:true};
   return{label:l.label,sub:(l.sub||"")+tip(l.game),prices:{},game:l.game,prob:l.prob??null,manual:true,odds:l.odds};
 }
 function priceBtn(m,s){const v=m?.prices[s];if(v==null)return`<span class="na">–</span>`;
@@ -619,9 +637,16 @@ function renderSources(){
   $("#srcs").innerHTML=Object.entries(D.sources||{}).map(([k,s])=>{const n=D.markets.filter(m=>m.prices[k]!=null).length;
     return`<span class="src"><span class="dot ${s.ok?"":"off"}"></span><b>${esc(s.name)}</b> ${s.ok?`<span class="pm">${n.toLocaleString()} prices${s.note?" · "+esc(s.note):""}</span>`:`<span class="pm">${esc(s.note||"unavailable")}</span>`}</span>`}).join("");
 }
+function renderDayTabs(){
+  const ds=D.days||[...new Set(D.games.map(g=>g.day))];
+  $("#dayTabs").innerHTML=ds.map(d=>{const gs=D.games.filter(g=>g.day===d),left=gs.filter(g=>g.state!=="post").length;
+    return`<button class="daytab" role="tab" aria-selected="${d===slateDay}" data-day="${d}"><b>${esc(dayLabel(d,true))}</b><small>${gs.length?`${gs.length} game${gs.length===1?"":"s"}${left<gs.length?` · ${gs.length-left} final`:""}`:"no games"}</small></button>`}).join("");
+  const h=$("#hotDay");if(h)h.textContent=slateDay===ymd(Date.now())?"tonight":dayLabel(slateDay).toLowerCase()==="tomorrow"?"tomorrow":"on "+dayLabel(slateDay,true);
+}
 function renderHot(){
   const cands=[];
-  D.markets.forEach(m=>{if(m.type!=="prop"||m.side!=="over"||!m.pid)return;const p=D.players.find(x=>x.id===m.pid);
+  const dayIds=new Set(dayGames().map(g=>g.id));
+  D.markets.forEach(m=>{if(m.type!=="prop"||m.side!=="over"||!m.pid||!dayIds.has(m.game))return;const p=D.players.find(x=>x.id===m.pid);
     if(!p||!p.log||p.log.length<8)return;const inj=injOf(p.name);if(inj&&/out/i.test(inj.status))return;
     const b=best(m);const dec=amToDec(m.prices[b]);if(!dec||dec<1.4)return; // skip heavy juice
     const h=hits(p,m.stat,m.line,10,"over");if(h.r>=.8)cands.push({m,p,h,b,h5:hits(p,m.stat,m.line,5,"over"),dec})});
@@ -633,7 +658,7 @@ function renderHot(){
     <div class="row"><span><span class="hr p-good">${c.h.h}/${c.h.n}</span> <span class="pm">L10 · L5 ${c.h5.h}/${c.h5.n}</span></span>
     <span class="num" title="Best price">${fmtAm(c.m.prices[c.b])} <span class="pm">${srcShort[c.b]}</span></span>
     <button class="add ${inActive(c.m.key)?"on":""}" data-key="${esc(c.m.key)}" aria-label="Add to parlay">${inActive(c.m.key)?"✓":"+"}</button></div></div>`}).join("")
-    :`<p class="sub">No priced props at 80%+ over the last 10 tonight.</p>`;
+    :`<p class="sub">${dayGames().some(g=>g.state==="pre")?"No priced props at 80%+ over the last 10 yet. Books add more props during the day.":"Every game on this day has started or finished, so its props are off the board."}</p>`;
 }
 function mainLine(gid,type,team){ // the spread/total line with the most sources
   const ms=D.markets.filter(m=>m.game===gid&&m.type===type&&(type!=="spread"||m.team===team)&&(type!=="total"||m.side==="over"));
@@ -641,7 +666,8 @@ function mainLine(gid,type,team){ // the spread/total line with the most sources
   return ms[0];
 }
 function renderGames(){
-  $("#games").innerHTML=D.games.map(g=>{
+  const gl=dayGames();
+  $("#games").innerHTML=gl.length?gl.map(g=>{
     const T=D.teams,o=g.odds||{};
     const side=(sd)=>{const t=g[sd],tm=T[t.abbr]||{},home=sd==="home";
       return`<div class="tside"><div class="abbr">${logo(t.abbr,30)} ${esc(t.abbr)}</div><div class="nm">${esc(t.name)} · ${tm.w}-${tm.l}</div>
@@ -655,12 +681,12 @@ function renderGames(){
     if(o.spreadHomeOpen&&o.spreadHome&&o.spreadHomeOpen!==o.spreadHome)mv.push(`${g.home.abbr} spread ${o.spreadHomeOpen} → ${o.spreadHome}`);
     if(o.totalOpen&&String(o.totalOpen).replace(/^[ou]/,"")!=String(o.total))mv.push(`Total ${String(o.totalOpen).replace(/^[ou]/,"")} → ${o.total}`);
     if(o.mlHomeOpen&&o.mlHomeOpen!==o.mlHome)mv.push(`${g.home.abbr} ML ${o.mlHomeOpen} → ${o.mlHome}`);
-    return`<article class="game tap" data-game="${esc(g.id)}"><div class="gh"><span class="ghtxt"><span class="ghname">${esc(g.away.name)} at ${esc(g.home.name)}</span><span class="num ghtime">${fmtTime(g.date)}</span></span><button class="btn sm ghbtn" data-game="${esc(g.id)}">Players &amp; matchup →</button></div>
+    return`<article class="game tap" data-game="${esc(g.id)}"><div class="gh"><span class="ghtxt"><span class="ghname">${esc(g.away.name)} at ${esc(g.home.name)}</span><span class="num ghtime">${g.state==="pre"?fmtTime(g.date):`<span class="pill ${g.state==="in"?"p-q":"p-mid"}">${esc(gameStatus(g))}</span>`}</span></span><button class="btn sm ghbtn" data-game="${esc(g.id)}">Players &amp; matchup →</button></div>
       <div class="teams2">${side("away")}${side("home")}</div>
-      <div style="overflow-x:auto"><table class="oddsT"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}</tr></thead>
-      <tbody>${rows.filter(r=>r[1]).map(([l,m])=>`<tr><td>${esc(l)}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-      <div class="move">${mv.length?"DraftKings line moves: "+esc(mv.join(" · ")):"No DraftKings line movement from open."}</div>
-      <div class="inj"><span class="lbl">Injury report</span>${inj.length?inj.map(i=>`<div class="i">${injPill(i)}<span><b>${esc(i.team)}</b> ${esc(i.player)}</span></div>`).join(""):'<span class="pm">Nobody listed.</span>'}</div></article>`}).join("");
+      ${g.state!=="pre"?`<div class="move">${g.state==="post"?"Game over. Player game logs update with this box score on the next refresh.":"In progress. Props come off the board at tip-off."}</div>`:`<div style="overflow-x:auto"><table class="oddsT"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}</tr></thead>
+      <tbody>${rows.filter(r=>r[1]).map(([l,m])=>`<tr><td>${esc(l)}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}</tr>`).join("")||`<tr><td colspan="5" class="pm">Lines not posted yet.</td></tr>`}</tbody></table></div>
+      <div class="move">${mv.length?"DraftKings line moves: "+esc(mv.join(" · ")):"No DraftKings line movement from open."}</div>`}
+      <div class="inj"><span class="lbl">Injury report</span>${inj.length?inj.map(i=>`<div class="i">${injPill(i)}<span><b>${esc(i.team)}</b> ${esc(i.player)}</span></div>`).join(""):'<span class="pm">Nobody listed.</span>'}</div></article>`}).join(""):`<p class="sub">No NBA games on this day.</p>`;
 }
 
 /* ---------- odds screen ---------- */
@@ -721,7 +747,7 @@ function renderTeams(){
   const ts=Object.values(D.teams).map(t=>({...t,pct:t.w/((t.w+t.l)||1)}));
   ts.sort((a,b)=>{const x=a[tSort],y=b[tSort];if(typeof x==="string")return x.localeCompare(y)*tDir;return(x-y)*tDir});
   $("#ttab thead").innerHTML="<tr>"+TCOLS.map(([k,l])=>`<th data-tk="${k}" class="${k===tSort?"sorted":""}">${l}</th>`).join("")+"</tr>";
-  $("#ttab tbody").innerHTML=ts.map(t=>`<tr><td>${logo(t.abbr,22)} <span class="pn">${esc(t.abbr)}</span> <span class="pm">${esc(t.name)}</span> ${playing.has(t.abbr)?'<span class="pill p-q">Tonight</span>':""}</td>
+  $("#ttab tbody").innerHTML=ts.map(t=>`<tr><td>${logo(t.abbr,22)} <span class="pn">${esc(t.abbr)}</span> <span class="pm">${esc(t.name)}</span> ${playing.has(t.abbr)?'<span class="pill p-q">Plays soon</span>':""}</td>
     <td class="num">${t.w}-${t.l}</td><td class="num">${t.pct.toFixed(3).replace(/^0/,"")}</td><td class="num">${f1(t.ppg)}</td><td class="num">${f1(t.oppg)}</td>
     <td class="num ${t.diff>0?"delta-up":"delta-dn"}">${t.diff>0?"+":""}${f1(t.diff)}</td><td class="num">#${t.defRank}</td><td class="num">${esc(t.l10||"–")}</td>
     <td class="num">${esc(t.streak||"–")}</td><td class="num">${esc(t.home||"–")}</td><td class="num">${esc(t.road||"–")}</td></tr>`).join("");
@@ -774,7 +800,7 @@ function parlayCard(p,i,r,pref){
       ${p.asked&&p.legs.length<p.asked?`<span class="warnbox">Only ${p.legs.length} of ${p.asked} legs qualified at ${esc(p.src==="any"?"any source":srcName(p.src))}.</span>`:""}
       ${p.target!=null?`<span class="${p.hitTarget?"pill p-good":"warnbox"}">Target ${p.target>0?"+":""}${p.target} (±99): built at ${esc(p.got)}${p.hitTarget?"":", the closest the qualifying legs allowed"}</span>`:""}
       ${r.sgp?'<span class="warnbox">Same-game legs: books reprice these as a same-game parlay, usually shorter than shown.</span>':""}
-      ${r.legs.some(l=>l.expired)?`<span class="warnbox">${r.legs.filter(l=>l.expired).length} leg(s) are from an earlier day. <button class="btn sm" data-rmold="${i}">Remove old legs</button></span>`:""}</div></div>`;
+      ${r.legs.some(l=>l.expired)?`<span class="warnbox">${r.legs.filter(l=>l.expired).length} leg(s) are for games that already started. <button class="btn sm" data-rmold="${i}">Remove old legs</button></span>`:""}</div></div>`;
 }
 
 /* ---------- parlay bar under the header + pop-out builder (#parlay) ---------- */
@@ -793,7 +819,7 @@ function renderDock(){
 function builderView(){
   const pl=P(),r=priceParlay(pl),pr=parlays.map(priceParlay);
   return`<div class="hero"><div><div class="big" id="mtitle">Parlay builder</div><div class="facts"><span>Picks you tap anywhere on the site land in the parlay marked <b>Adding here</b>.</span></div></div></div>
-  <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks tonight's props most likely to hit, from each player's last 15 games and the books' prices.</p></div>
+  <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks the props most likely to hit for the day you're viewing on the Slate, from each player's last 15 games and the books' prices.</p></div>
     ${qpPanel("M")}</section>
   <section><div class="controls" style="margin:0 0 10px"><div class="ctl" style="min-width:0;flex:1 1 100%"><span class="lbl">Your parlays</span><div class="chips pchips">${parlays.map((p,i)=>`<span class="pchip"><button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button><button class="pchipx" data-delp="${i}" aria-label="Delete ${esc(p.name)}" title="Delete this parlay">×</button></span>`).join("")}<button class="chip" id="newP3">+ New parlay</button>${parlays.length>1||pl.legs.length?`<button class="chip delall" data-delall>Clear all ${parlays.length}</button>`:""}</div></div>
     <div class="ctl"><label class="lbl" for="stakeM">Stake ($)</label><input type="number" id="stakeM" data-stake min="0" step="1" value="${stakeAmt}" style="width:100px"></div></div>
@@ -803,7 +829,9 @@ function builderView(){
 /* ---------- quick pick: the N props most likely to hit ---------- */
 function qpCandidates(src,opt={}){
   const maxDec=opt.maxDec||2.5,minDec=opt.minDec||1.25,minMarket=opt.minMarket??0.5,cands=[];
+  const dayIds=new Set(dayGames().map(g=>g.id)),useDay=D.markets.some(m=>dayIds.has(m.game));
   for(const m of D.markets){
+    if(useDay&&!dayIds.has(m.game))continue;      // only the day picked on the Slate
     if(m.type!=="prop"||!m.pid)continue;
     if(src!=="any"&&m.prices[src]==null)continue;    // every leg must be bettable at the chosen source
     const p=D.players.find(x=>x.id===m.pid);if(!p||!p.log||p.log.length<8)continue;
@@ -834,6 +862,7 @@ function pickLegs(cands,accept,done){
   return legs;
 }
 function addQuickParlay(base,legs,extra){
+  if(slateDay)base+=" · "+dayLabel(slateDay);
   parlays.push({name:base+(parlays.some(p=>p.name.startsWith(base))?` (${parlays.length+1})`:""),legs:legs.map(c=>legSnap(c.m)),...extra});
   active=parlays.length-1;save();renderAll();openRoute("parlay");
 }
@@ -1032,7 +1061,7 @@ function playerView(p){
   const seasonA={gp:p.gp,min:p.min,pts:p.pts,reb:p.reb,ast:p.ast,tpm:p.tpm,stl:p.stl,blk:p.blk,tov:p.tov,fgp:p.fgp,tpp:p.tpp};
   return`<div class="hero">${head(p,96)}<div style="min-width:0"><div class="big" id="mtitle">${esc(p.name)}</div>
     <div class="facts"><span>${logo(p.team,18)} <b>${esc(D.teams[p.team]?.name||p.team)}</b></span><span>${esc(p.pos||"")}</span>${p.age?`<span>Age <b>${p.age}</b></span>`:""}${p.debut?`<span>In NBA since <b>${p.debut}</b></span>`:""}
-    ${o?`<span>Tonight <b>${esc(o.at)} ${logo(opp,16)} ${esc(opp)}</b> · ${fmtTime(o.g.date)} · ${esc(opp)} defense #${ot?.defRank??"–"} (allows ${f1(ot?.oppg)} PPG)</span>`:""}</div>
+    ${o?`<span>${o.g.state==="pre"?"Next game":o.g.state==="in"?"Playing now":"Last game"} <b>${esc(o.at)} ${logo(opp,16)} ${esc(opp)}</b> · ${o.g.state==="pre"?fmtTime(o.g.date):esc(gameStatus(o.g))} · ${esc(opp)} defense #${ot?.defRank??"–"} (allows ${f1(ot?.oppg)} PPG)</span>`:""}</div>
     ${inj?`<div class="warnbox" style="margin-top:8px">${injPill(inj)} ${esc(inj.detail||"")}</div>`:""}</div></div>
   <section><h3>Hit rates</h3><div class="chips" style="margin:8px 0 10px">${STATS.map(([k,l])=>`<button class="chip" aria-pressed="${k===mStat}" data-mstat="${k}">${l}</button>`).join("")}<button class="chip h2hbtn" aria-pressed="${mH2H&&h2h.length>0}" data-mh2h ${h2h.length?"":"disabled title=\"No games against this team this season or last\""}>H2H${opp?" vs "+esc(opp):""}</button></div>
     <div class="altrow"><label class="lbl" for="mLineSel">Line</label>
@@ -1049,7 +1078,7 @@ function playerView(p){
       return`<tr class="click${ln===line?" sel":""}" data-mline="${ln}"><td><b class="num">${ln}</b>${ln===mainL&&bookLine(p,mStat)!=null?" ★":""}</td>${cell(log.slice(0,5))}${cell(log.slice(0,10))}${cell(log.slice(0,15))}${cell(log)}${cell(h2h)}
       <td>${ov?`<button class="pc ${inActive(ov.m.key)?"on":""}" data-key="${esc(ov.m.key)}">${fmtAm(ov.m.prices[ov.b])}</button> <span class="pm">${srcShort[ov.b]}</span>`:'<span class="na">–</span>'}</td>
       <td>${un?`<button class="pc ${inActive(un.m.key)?"on":""}" data-key="${esc(un.m.key)}">${fmtAm(un.m.prices[un.b])}</button> <span class="pm">${srcShort[un.b]}</span>`:'<span class="na">–</span>'}</td></tr>`}).join("")}</tbody></table></div></section>`:""}
-  ${mk.length?`<section><h3>Tonight's props</h3><div class="boxw" style="margin-top:8px"><table class="mini"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}<th>L10</th><th>vs ${esc(opp||"")}</th><th></th></tr></thead><tbody>
+  ${mk.length?`<section><h3>Props for the next game</h3><div class="boxw" style="margin-top:8px"><table class="mini"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}<th>L10</th><th>vs ${esc(opp||"")}</th><th></th></tr></thead><tbody>
     ${mk.map(m=>{const h=hits(p,m.stat,m.line,10,m.side),hh=h2h.length?h2h.filter(g=>m.side==="under"?val(g,m.stat)<m.line:val(g,m.stat)>m.line).length:null;
       return`<tr><td>${esc((m.side==="over"?"Over ":"Under ")+m.line+" "+SL[m.stat])}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}
       <td><span class="hr ${hrCls(h.r)}">${h.h}/${h.n}</span></td><td class="num">${hh==null?"–":hh+"/"+h2h.length}</td>
@@ -1075,7 +1104,8 @@ function gameView(g){
     const b=best(m),d=amToDec(m.prices[b]);if(!d||d<1.4)return;const h=hits(p,m.stat,m.line,10,m.side);if(h.r>=.7)best8.push({m,p,h,b})});
   best8.sort((a,b)=>b.h.r-a.h.r||amToDec(b.m.prices[b.b])-amToDec(a.m.prices[a.b]));
   return`<div class="vs"><div class="tm2">${logo(A,72)}<span class="big">${esc(A)}</span><span class="pm">${esc(g.away.name)}</span></div>
-    <div><div class="lbl">at</div><div class="num" style="font-size:18px;font-weight:600" id="mtitle">${fmtTime(g.date)}</div></div>
+    <div>${g.state==="pre"?`<div class="lbl">at</div><div class="num" style="font-size:18px;font-weight:600" id="mtitle">${fmtTime(g.date)}</div>`
+      :`<div class="lbl">${g.state==="post"?"Final":"Live"}</div><div class="num" style="font-size:26px;font-weight:700" id="mtitle">${esc(g.away.score)} – ${esc(g.home.score)}</div>${g.state==="in"?`<div class="pm">${esc(g.status)}</div>`:""}`}</div>
     <div class="tm2">${logo(H,72)}<span class="big">${esc(H)}</span><span class="pm">${esc(g.home.name)}</span></div></div>
   <div class="cols2"><section><h3>Matchup</h3><table class="cmpT" style="margin-top:8px"><tbody>${cmp.map(([l,a,h,d])=>`<tr><td class="${d>0?"win":""}">${esc(a)}</td><td>${esc(l)}</td><td class="${d<0?"win":""}">${esc(h)}</td></tr>`).join("")}</tbody></table></section>
     <section><h3>Lines</h3><div class="boxw" style="margin-top:8px"><table class="oddsT"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}</tr></thead><tbody>
@@ -1103,8 +1133,8 @@ function teamView(abbr){
     ["Point differential",`${t.diff>0?"+":""}${f1(t.diff)}`],["Last 10",t.l10||"–"],["Streak",t.streak||"–"],["Home",t.home||"–"],["Road",t.road||"–"]];
   return`<div class="hero">${logo(abbr,96)}<div style="min-width:0"><div class="big" id="mtitle">${esc(t.name)}</div>
     <div class="facts"><span>${esc(t.conf||"")}</span><span><b>${t.w}-${t.l}</b></span>
-    ${o?`<span>Tonight <b>${esc(o.at)} ${logo(o.opp,16)} ${esc(o.opp)}</b> · ${fmtTime(g.date)}</span>`:"<span>No game tonight</span>"}</div>
-    ${g?`<button class="btn sm primary" style="margin-top:10px" data-game="${esc(g.id)}">Tonight's matchup →</button>`:""}</div></div>
+    ${o?`<span>${g.state==="pre"?"Next game":g.state==="in"?"Playing now":"Last game"} <b>${esc(o.at)} ${logo(o.opp,16)} ${esc(o.opp)}</b> · ${g.state==="pre"?fmtTime(g.date):esc(gameStatus(g))}</span>`:"<span>No games in the next few days</span>"}</div>
+    ${g?`<button class="btn sm primary" style="margin-top:10px" data-game="${esc(g.id)}">${g.state==="pre"?"Next matchup":"Matchup"} →</button>`:""}</div></div>
   <section><h3>Season</h3><table class="cmpT" style="margin-top:8px"><tbody>${stats.map(([l,v])=>`<tr><td style="text-align:left">${esc(l)}</td><td style="text-align:right;color:var(--fg)">${esc(v)}</td></tr>`).join("")}</tbody></table></section>
   ${inj.length?`<section><h3>Injury report</h3><div class="inj" style="padding:8px 0">${inj.map(i=>`<div class="i">${injPill(i)}<span>${esc(i.player)}</span> <span class="pm">${esc(i.detail||"")}</span></div>`).join("")}</div></section>`:""}
   <section><h3>Players</h3><p class="pm" style="margin:4px 0 8px">Tap a player for game logs, head to head and props.</p>${rosterTable(abbr)}</section>`;
@@ -1127,9 +1157,9 @@ function renderSearch(){
   box.hidden=false;inp.setAttribute("aria-expanded","true");
   if(!sHits.length){box.innerHTML=`<div class="gsempty">No players or teams match "${esc(inp.value)}".</div>`;return}
   box.innerHTML=sHits.map((h,i)=>{const sel=i===sIdx?" sel":"";
-    if(h.kind==="team"){const g=gameOf(h.id);return`<button class="gsi${sel}" role="option" data-sidx="${i}">${logo(h.id,28)}<span><b>${esc(h.t.name)}</b><br><span class="pm">Team · ${h.t.w}-${h.t.l}${g?` · plays tonight ${fmtTime(g.date)}`:""}</span></span></button>`}
+    if(h.kind==="team"){const g=gameOf(h.id);return`<button class="gsi${sel}" role="option" data-sidx="${i}">${logo(h.id,28)}<span><b>${esc(h.t.name)}</b><br><span class="pm">Team · ${h.t.w}-${h.t.l}${g&&g.state==="pre"?` · next game ${fmtTime(g.date)}`:""}</span></span></button>`}
     const p=h.p,o=oppOf(p.team),inj=injOf(p.name);
-    return`<button class="gsi${sel}" role="option" data-sidx="${i}">${head(p,32)}<span><b>${esc(p.name)}</b> ${injPill(inj)}<br><span class="pm">${logo(p.team,14)} ${esc(p.team||"")} · ${esc(p.pos||"")} · ${f1(p.pts)} PTS${o?` · ${esc(o.at)} ${esc(o.opp)} tonight`:""}</span></span></button>`}).join("");
+    return`<button class="gsi${sel}" role="option" data-sidx="${i}">${head(p,32)}<span><b>${esc(p.name)}</b> ${injPill(inj)}<br><span class="pm">${logo(p.team,14)} ${esc(p.team||"")} · ${esc(p.pos||"")} · ${f1(p.pts)} PTS${o&&o.g.state==="pre"?` · ${esc(o.at)} ${esc(o.opp)} ${fmtTime(o.g.date)}`:""}</span></span></button>`}).join("");
 }
 function pickSearch(i){const h=sHits[i];if(!h)return;const inp=$("#gsearch");inp.value="";sIdx=-1;$("#gsr").hidden=true;inp.blur();
   openRoute(h.kind==="team"?"team-"+h.id:"player-"+h.id)}
@@ -1179,7 +1209,7 @@ $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal()})
 let curTab="slate";
 try{const t=localStorage.getItem("pb-tab");if(["slate","odds","props","teams","slip"].includes(t))curTab=t}catch(_){}
 function renderTab(n){if(!D)return;
-  if(n==="slate"){renderHot();renderGames()}else if(n==="odds")renderOdds();else if(n==="props")renderProps();else if(n==="teams")renderTeams();else if(n==="slip")renderSlip()}
+  if(n==="slate"){renderDayTabs();renderHot();renderGames()}else if(n==="odds")renderOdds();else if(n==="props")renderProps();else if(n==="teams")renderTeams();else if(n==="slip")renderSlip()}
 function renderSlipMeta(){$("#legCount").textContent=parlays.reduce((t,p)=>t+p.legs.length,0);
   $("#activeSel").innerHTML=parlays.map((p,i)=>`<option value="${i}" ${i===active?"selected":""}>${esc(p.name)} (${p.legs.length} legs)</option>`).join("")}
 function showTab(n){curTab=n;document.querySelectorAll("nav button[data-tab]").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===n));
@@ -1214,6 +1244,7 @@ document.addEventListener("click",e=>{
   if(t.dataset.mstep){const sel=$("#mLineSel");if(sel){const i=Math.min(sel.options.length-1,Math.max(0,sel.selectedIndex+ +t.dataset.mstep));setMLine(+sel.options[i].value)}return}
   if(t.id==="dockTog"){openRoute("parlay");return}
   if(t.id==="newP3"){newParlay();return}
+  if(t.dataset.day){slateDay=t.dataset.day;renderTab("slate");return}
   if(t.dataset.qp){quickPick(+t.dataset.qp);return}
   if(t.dataset.lotto!==undefined){quickLotto();return}
   if(t.dataset.delall!==undefined){
@@ -1246,19 +1277,20 @@ $("#oQ").addEventListener("input",()=>{oLimit=150;renderOdds()});
 const REFRESH_MS=2*60*1000;
 let firstLoad=true,lastStamp=null;
 function ago(iso){if(!iso)return"";const m=Math.round((Date.now()-new Date(iso))/60000);return m<1?"just now":m<60?`${m} min ago`:`${Math.round(m/60)} h ago`}
-function updateMeta(){if(!D)return;const day=new Date(D.games[0]?.date||Date.now());
-  $("#meta").textContent=`${day.toLocaleDateString([], {weekday:"long",month:"long",day:"numeric"})} · ${D.games.length} games · ${D.markets.length.toLocaleString()} markets · odds updated ${ago(D.oddsAt)}`}
+function updateMeta(){if(!D)return;const ds=D.days||[];
+  $("#meta").textContent=`${ds.length?dayLabel(ds[0],true)+" – "+dayLabel(ds[ds.length-1],true):""} · ${D.games.length} games · ${D.markets.length.toLocaleString()} markets · odds updated ${ago(D.oddsAt)}`}
 function load(){
   return fetch("data.json?t="+Date.now(),{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(d=>{
     if(!firstLoad&&d.oddsAt===lastStamp){updateMeta();return}
     lastStamp=d.oddsAt;D=d;D.markets=D.markets||[];MK={};PROPIDX={};
     D.markets.forEach(m=>{MK[m.key]=m;if(m.type==="prop"&&m.pid)(PROPIDX[m.pid+"|"+m.stat]=PROPIDX[m.pid+"|"+m.stat]||[]).push(m)});
     $("#src").textContent=`Data: ESPN (stats, injuries, DraftKings lines), FanDuel, Polymarket, Kalshi. Odds snapshot ${d.oddsAt?new Date(d.oddsAt).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):""}. The page checks for new odds every 2 minutes.`;
-    const gopts=d.games.map(g=>`<option value="${esc(g.id)}">${esc(g.away.abbr)} @ ${esc(g.home.abbr)}</option>`).join("");
+    const gopts=d.games.filter(g=>g.state==="pre").map(g=>`<option value="${esc(g.id)}">${esc(dayLabel(g.day))} · ${esc(g.away.abbr)} @ ${esc(g.home.abbr)}</option>`).join("");
     const keep=id=>$(id).value;const gv=keep("#gameSel"),ov=keep("#oGame");
     $("#gameSel").innerHTML='<option value="">All games</option>'+gopts;$("#oGame").innerHTML='<option value="">All games</option>'+gopts;
     $("#gameSel").value=gv;$("#oGame").value=ov;
     if(firstLoad)$("#oStat").innerHTML+=STATS.map(([k,l])=>`<option value="${k}">${l}</option>`).join("");
+    if(!slateDay||!(d.days||[]).includes(slateDay))slateDay=defaultDay();
     if(firstLoad){showTab(curTab);renderQP()}
     const y=window.scrollY;renderSources();renderAll();updateMeta();window.scrollTo(0,y);renderRoute();
     firstLoad=false;

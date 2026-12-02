@@ -1,12 +1,13 @@
-"""Step 1: tonight's games, DraftKings lines, standings, injuries, player stats and game logs (ESPN).
-Usage: python scripts/build_data.py site/data.json   (set SLATE_DATE=YYYYMMDD to pick another day)"""
+"""Step 1: the next few days of games (with live status), DraftKings lines, standings, injuries, player stats and game logs (ESPN).
+Usage: python scripts/build_data.py site/data.json   (set SLATE_DATE=YYYYMMDD to start the window on another day)"""
 import json, sys, os, datetime, urllib.request, concurrent.futures as cf
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'site/data.json'
 def get(url):
     req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Accept': '*/*'})
     return json.load(urllib.request.urlopen(req, timeout=30))
 
-ROLLOVER_HOUR = 23   # at 11pm Eastern the site moves on to the next day's games
+DAYS_AHEAD = 3       # today plus the next two days of games
+DAY_STARTS_HOUR = 4  # the "day" runs 4am-4am Eastern, so late West Coast games stay on today's board
 
 def us_eastern_now():
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -14,27 +15,32 @@ def us_eastern_now():
     mar = datetime.datetime(y, 3, 8, 7, tzinfo=datetime.timezone.utc); mar += datetime.timedelta(days=(6 - mar.weekday()) % 7)
     nov = datetime.datetime(y, 11, 1, 6, tzinfo=datetime.timezone.utc); nov += datetime.timedelta(days=(6 - nov.weekday()) % 7)
     off = -4 if mar <= now < nov else -5
-    return now + datetime.timedelta(hours=off)
+    return now + datetime.timedelta(hours=off), off
 
 def us_eastern_today():
-    """The slate to show: today's games until 11pm Eastern, then tomorrow's."""
-    et = us_eastern_now()
-    if et.hour >= ROLLOVER_HOUR: et += datetime.timedelta(days=1)
+    et, _ = us_eastern_now()
+    if et.hour < DAY_STARTS_HOUR: et -= datetime.timedelta(days=1)
     return et.strftime('%Y%m%d')
 
 ESPN = 'https://site.api.espn.com/apis'
 STATS = 'https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/statistics/byathlete?region=us&lang=en&contentorigin=espn&isqualified=false&limit=250&sort=offensive.avgPoints:desc'
 day = os.environ.get('SLATE_DATE') or us_eastern_today()
+d0 = datetime.datetime.strptime(day, '%Y%m%d')
+days = [(d0 + datetime.timedelta(days=i)).strftime('%Y%m%d') for i in range(DAYS_AHEAD)]
 RAW = {
-    'today.json': get(f'{ESPN}/site/v2/sports/basketball/nba/scoreboard?dates={day}'),
+    'today.json': {'events': [e for d in days for e in get(f'{ESPN}/site/v2/sports/basketball/nba/scoreboard?dates={d}').get('events', [])]},
     'standings.json': get(f'{ESPN}/v2/sports/basketball/nba/standings'),
     'injuries.json': get(f'{ESPN}/site/v2/sports/basketball/nba/injuries'),
     'stats.json': get(STATS + '&page=1'),
 }
 def load(n): return RAW[n]
-print('slate date', day)
+print('slate days', days)
+_, ET_OFF = us_eastern_now()
+def et_day(iso):
+    t = datetime.datetime.fromisoformat(iso.replace('Z', '+00:00')) + datetime.timedelta(hours=ET_OFF)
+    return t.strftime('%Y%m%d')
 
-# --- Tonight's games
+# --- Games for the next few days (with live status + score so finished games show as Final)
 today = load('today.json')
 games, playing = [], set()
 for e in today['events']:
@@ -42,10 +48,12 @@ for e in today['events']:
     t = {x['homeAway']: x for x in c['competitors']}
     def tm(x):
         rec = next((r['summary'] for r in x.get('records', []) if r.get('type') in ('total', None) or r.get('name') == 'overall'), '')
-        return {'abbr': x['team']['abbreviation'], 'name': x['team']['displayName'], 'record': rec}
-    g = {'id': e['id'], 'date': e['date'], 'away': tm(t['away']), 'home': tm(t['home'])}
+        return {'abbr': x['team']['abbreviation'], 'name': x['team']['displayName'], 'record': rec, 'score': x.get('score')}
+    st_ = (e.get('status') or {}).get('type') or {}
+    g = {'id': e['id'], 'date': e['date'], 'day': et_day(e['date']), 'away': tm(t['away']), 'home': tm(t['home']),
+         'state': st_.get('state', 'pre'), 'status': st_.get('shortDetail') or st_.get('detail') or ''}
     o = (c.get('odds') or [{}])[0]
-    if o:
+    if o and g['state'] == 'pre':
         ml = o.get('moneyline', {}); ps = o.get('pointSpread', {}); tot = o.get('total', {})
         g['odds'] = {
             'book': o.get('provider', {}).get('name'),
@@ -58,7 +66,9 @@ for e in today['events']:
             'spreadAway': ps.get('away', {}).get('close', {}).get('line'),
             'overOdds': tot.get('over', {}).get('close', {}).get('odds'), 'underOdds': tot.get('under', {}).get('close', {}).get('odds'),
         }
+    if g['day'] not in days: continue
     games.append(g); playing |= {g['away']['abbr'], g['home']['abbr']}
+games.sort(key=lambda g: g['date'])
 
 # --- Standings / team ratings
 st = load('standings.json'); teams = {}
@@ -107,7 +117,10 @@ players = [p for p in players if (p['gp'] or 0) >= 5]
 # --- Game logs for everyone on tonight's teams: full current season + last season's games vs tonight's opponent
 season = (RAW['stats.json'].get('currentSeason') or {}).get('year')
 opp_of = {}
-for g in games: opp_of[g['away']['abbr']] = g['home']['abbr']; opp_of[g['home']['abbr']] = g['away']['abbr']
+for g in games:
+    if g['state'] == 'post': continue
+    for me, them in ((g['away']['abbr'], g['home']['abbr']), (g['home']['abbr'], g['away']['abbr'])):
+        opp_of.setdefault(me, them)
 targets = [p for p in players if p['team'] in playing]
 GL = 'https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{}/gamelog'
 def parse_log(j):
@@ -120,7 +133,10 @@ def parse_log(j):
                 fgm, fga = map(int, s['fieldGoalsMade-fieldGoalsAttempted'].split('-'))
                 tpm, tpa = map(int, s['threePointFieldGoalsMade-threePointFieldGoalsAttempted'].split('-'))
                 ftm, fta = map(int, s['freeThrowsMade-freeThrowsAttempted'].split('-'))
-                out.append({'d': m.get('gameDate', '')[:10], 'opp': m.get('opponent', {}).get('abbreviation'), 'at': m.get('atVs'),
+                gd = m.get('gameDate', '')
+                try: dloc = (datetime.datetime.fromisoformat(gd.replace('Z', '+00:00')) + datetime.timedelta(hours=ET_OFF)).strftime('%Y-%m-%d')
+                except Exception: dloc = gd[:10]
+                out.append({'d': dloc, 'opp': m.get('opponent', {}).get('abbreviation'), 'at': m.get('atVs'),
                             'res': m.get('gameResult'), 'score': m.get('score'), 'min': int(float(s['minutes'] or 0)),
                             'pts': int(s['points']), 'reb': int(s['totalRebounds']), 'ast': int(s['assists']),
                             'tpm': tpm, 'tpa': tpa, 'fgm': fgm, 'fga': fga, 'ftm': ftm, 'fta': fta,
@@ -144,7 +160,7 @@ for p in players:
         if cur: p['log'] = cur
         if h2h: p['h2hPrev'] = h2h
 
-data = {'generated': today.get('day', {}).get('date'), 'slateDate': day,
+data = {'generated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), 'slateDate': day, 'days': days,
         'source': 'ESPN public data; odds from ' + ((games[0].get('odds') or {}).get('book') or 'n/a' if games else 'n/a'),
         'games': games, 'teams': teams, 'injuries': [i for i in injuries if i['team'] in playing] or injuries, 'players': players}
 json.dump(data, open(OUT, 'w', encoding='utf-8'), separators=(',', ':'))

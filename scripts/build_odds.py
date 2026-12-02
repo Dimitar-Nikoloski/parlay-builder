@@ -11,9 +11,16 @@ games = D['games']; teams = D['teams']
 nick = {t['name'].split()[-1].lower(): a for a, t in teams.items()}   # "cavaliers" -> CLE
 def team_abbr(name):
     return nick.get(name.strip().split()[-1].lower()) if name else None
-def game_for(a, b):
-    for g in games:
-        if {g['away']['abbr'], g['home']['abbr']} == {a, b}: return g
+def _ts(iso):
+    try: return datetime.datetime.fromisoformat(str(iso).replace('Z', '+00:00')).timestamp()
+    except Exception: return None
+def game_for(a, b, when=None, day=None):
+    """The not-yet-started game between a and b (nearest to `when` if the teams meet twice in the window).
+    Started or finished games get no odds, so their props drop off the board at tip-off."""
+    cands = [g for g in games if g.get('state', 'pre') == 'pre' and {g['away']['abbr'], g['home']['abbr']} == {a, b} and (day is None or g.get('day') == day)]
+    if not cands: return None
+    t = _ts(when) if when else None
+    return min(cands, key=lambda g: abs(_ts(g['date']) - t)) if t else cands[0]
 def norm(n):
     n = unicodedata.normalize('NFKD', n).encode('ascii', 'ignore').decode().lower()
     n = re.sub(r"[.'’]", '', n); n = re.sub(r'\s+(jr|sr|ii|iii|iv)$', '', n.strip())
@@ -52,6 +59,7 @@ def add_prop(name, stat, side, line, src, am, g=None, team=None):
 
 # ---------- DraftKings (from ESPN scoreboard) ----------
 for g in games:
+    if g.get('state', 'pre') != 'pre': continue
     o = g.get('odds') or {}
     if not o: continue
     add_ml(g, g['home']['abbr'], 'dk', o.get('mlHome') and int(o['mlHome'])); add_ml(g, g['away']['abbr'], 'dk', o.get('mlAway') and int(o['mlAway']))
@@ -72,7 +80,7 @@ unknown = collections.Counter()
 for eid, ev in page.items():
     parts = ev['name'].split(' @ ')
     if len(parts) != 2: continue
-    g = game_for(team_abbr(parts[0]), team_abbr(parts[1]))
+    g = game_for(team_abbr(parts[0]), team_abbr(parts[1]), when=ev.get('openDate'))
     if not g: continue
     mk = {}
     for tab in ['', 'player-points', 'player-rebounds', 'player-assists', 'player-threes', 'player-combos']:
@@ -119,7 +127,7 @@ PM_STAT = {'points': 'pts', 'rebounds': 'reb', 'assists': 'ast', 'threes': 'tpm'
 for e in pev:
     tt = re.split(r'\s+vs\.?\s+', e.get('title', ''))
     if len(tt) != 2: continue
-    g = game_for(team_abbr(tt[0]), team_abbr(tt[1]))
+    g = game_for(team_abbr(tt[0]), team_abbr(tt[1]), when=e.get('endDate') or e.get('startDate'))
     if not g: continue
     for m in e.get('markets', []):
         if m.get('closed') or not m.get('active', True): continue
@@ -146,25 +154,26 @@ for e in pev:
 # ---------- Kalshi ----------
 K2E = {'NYK': 'NY', 'GSW': 'GS', 'UTA': 'UTAH', 'SAS': 'SA', 'NOP': 'NO', 'WAS': 'WSH'}
 def kteam(c): return K2E.get(c, c)
-def kgame(codes):
+def kgame(codes, day=None):
     for i in (2, 3, 4):
-        g = game_for(kteam(codes[:i]), kteam(codes[i:]))
+        g = game_for(kteam(codes[:i]), kteam(codes[i:]), day=day)
         if g: return g
 # Kalshi tags events with the US date, e.g. 26DEC01
-us_day = datetime.datetime.strptime(D['slateDate'], '%Y%m%d').strftime('%y%b%d').upper() if D.get('slateDate') else ''
+KDAYS = {datetime.datetime.strptime(d, '%Y%m%d').strftime('%y%b%d').upper(): d for d in (D.get('days') or [D.get('slateDate')]) if d}
 def kmarkets(series):
     out, cur = [], ''
     for _ in range(10):
         j = get(f'https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker={series}&status=open&limit=1000' + (f'&cursor={cur}' if cur else ''))
         out += j['markets']; cur = j.get('cursor')
         if not cur: break
-    return [m for m in out if f'-{us_day}' in m['event_ticker']]
+    return [m for m in out if m['event_ticker'].split('-')[1][:7] in KDAYS]
 KSTAT = {'KXNBAPTS': 'pts', 'KXNBAREB': 'reb', 'KXNBAAST': 'ast', 'KXNBA3PT': 'tpm'}
 for series in ['KXNBAGAME', 'KXNBASPREAD', 'KXNBATOTAL', *KSTAT]:
     try: ms = kmarkets(series)
     except Exception as e: print('Kalshi fail', series, e); continue
     for m in ms:
-        g = kgame(m['event_ticker'].split('-')[1][7:])
+        tag = m['event_ticker'].split('-')[1]
+        g = kgame(tag[7:], KDAYS.get(tag[:7]))
         if not g: continue
         yes, no = pm_prices(m.get('yes_bid_dollars'), m.get('yes_ask_dollars'))
         seg = m['ticker'].split('-')[-1]
