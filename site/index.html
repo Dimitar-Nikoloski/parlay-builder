@@ -963,7 +963,7 @@ function renderDock(){
 function builderView(){
   const pl=P(),r=priceParlay(pl),pr=parlays.map(priceParlay);
   return`<div class="hero"><div><div class="big" id="mtitle">Parlay builder</div><div class="facts"><span>Picks you tap anywhere on the site land in the parlay marked <b>Adding here</b>.</span></div></div></div>
-  <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks the props most likely to hit for the day you're viewing on the Slate, from each player's last 15 games and the books' prices.</p></div>
+  <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks the props with the highest simulated chance to hit for the day you're viewing on the Slate, alt lines included.</p></div>
     ${qpPanel("M")}</section>
   <section><div class="controls" style="margin:0 0 10px"><div class="ctl" style="min-width:0;flex:1 1 100%"><span class="lbl">Your parlays</span><div class="chips pchips">${parlays.map((p,i)=>`<span class="pchip"><button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button><button class="pchipx" data-delp="${i}" aria-label="Delete ${esc(p.name)}" title="Delete this parlay">×</button></span>`).join("")}<button class="chip" id="newP3">+ New parlay</button>${parlays.length>1||pl.legs.length?`<button class="chip delall" data-delall>Clear all ${parlays.length}</button>`:""}</div></div>
     <div class="ctl"><label class="lbl" for="stakeM">Stake ($)</label><input type="number" id="stakeM" data-stake min="0" step="1" value="${stakeAmt}" style="width:100px"></div></div>
@@ -1011,8 +1011,16 @@ function addQuickParlay(base,legs,extra){
   parlays.push({name:base+(parlays.some(p=>p.name.startsWith(base))?` (${parlays.length+1})`:""),legs:legs.map(c=>legSnap(c.m)),...extra});
   active=parlays.length-1;save();renderAll();openRoute("parlay");
 }
+/* Top 5 / Top 10: the legs with the highest simulated chance (alt lines included, nothing juicier than -400),
+   one per player and at most 2 per game. Falls back to the old blend of last-15 and prices for games the sim
+   can't play. */
 function quickPick(n){
-  const src=qpSrc,legs=pickLegs(qpCandidates(src),()=>true,l=>l.length>=n);
+  const src=qpSrc,all=qpCandidates(src);
+  const bySim=all.filter(simAgrees).sort((a,b)=>b.sim-a.sim);
+  let legs=pickLegs(bySim,()=>true,l=>l.length>=n),how="";
+  if(legs.length<n){const have=new Set(legs.map(c=>c.p.id));legs=legs.concat(pickLegs(all.filter(c=>!have.has(c.p.id)),()=>true,l=>l.length>=n-legs.length))}
+  else{const p=simJoint(legs.map(c=>c.m));if(p!=null)how=`Picked the ${n} legs with the highest simulated chance (${(p*100).toFixed(1)}% all hit).`}
+  qpMsg(how);
   addQuickParlay(`${n} most likely`+(src==="any"?"":` · ${srcShort[src]}`),legs,{asked:n,src});
 }
 /* Lotto: 5 plus-money legs around +200 each, the ones the player has actually been clearing.
@@ -1064,6 +1072,12 @@ function pickExact(cands,n,lo,hi){
    then legs are swapped one at a time while the joint chance rises. Same-game legs are judged together in the
    simulation (like the builder's Sim number); legs in different games multiply. */
 const LEGHITS=new Map(),SIM_MAX_GAP=0.15;
+/* The books' chance for a leg: both sides' prices with the margin removed, or for one-sided lines (most alt
+   lines) the price's own chance less a typical 5% margin. Hunting for the highest sim chance lands on the legs
+   where the sim disagrees most with the books, and big disagreements are mostly the sim missing something (news,
+   a role change), so legs more than SIM_MAX_GAP away are skipped until real closing lines prove bigger edges hold. */
+function bookChance(c){return mktNoVig(c.m)??Math.min(.97,1/c.dec/1.05)}
+const simAgrees=c=>c.sim!=null&&c.sim>0.02&&Math.abs(c.sim-bookChance(c))<=SIM_MAX_GAP;
 function legHits(m){const key=m.key+"|"+D.generated;if(LEGHITS.has(key))return LEGHITS.get(key);
   const S=simOfGameId(m.game),f=S&&simHitFn(S,m);let o=null;
   if(f){const a=new Uint8Array(S.N);for(let i=0;i<S.N;i++)a[i]=f(i)?1:0;const r=simRaw(m),q=simProb(m);if(r>0&&q!=null)o={a,N:S.N,ratio:q/r}}
@@ -1081,11 +1095,7 @@ function simPool(src){return qpCandidates(src,{minDec:1.04,maxDec:50,minMarket:0
 function simBestLegs(all,k,lo,hi){
   const perLeg=Math.pow(Math.sqrt(lo*hi),1/k),L=Math.log(lo),H=Math.log(hi);
   const maxDec=Math.max(2.5,perLeg*1.6),minDec=Math.min(1.25,Math.max(1.04,perLeg*0.9)),minMarket=Math.min(0.5,0.8/perLeg);
-  const pool=all.filter(c=>{if(c.dec<minDec||c.dec>maxDec||c.market<minMarket||c.sim<=0.02)return false;
-      // hunting for the highest sim chance lands on the legs where the sim disagrees most with the books, and big
-      // disagreements are mostly the sim missing something (news, a role change). Keep legs within 15 points of the
-      // books' own chance until the model check has real closing lines to prove bigger edges hold up.
-      const mk=mktNoVig(c.m);return mk==null||Math.abs(c.sim-mk)<=SIM_MAX_GAP});
+  const pool=all.filter(c=>c.dec>=minDec&&c.dec<=maxDec&&c.market>=minMarket&&simAgrees(c));
   if(pool.length<k)return null;
   let best=null;
   for(const w of [0,.15,.3,.45,.6,.8,1,1.25,1.5,2,2.5,3.5]){

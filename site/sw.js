@@ -3,7 +3,7 @@
    - data.json (odds + stats): network first so prices are fresh; falls back to the last copy when offline.
    - Headshots, logos, fonts: cached after first view so scrolling doesn't re-download them. */
 // Bump SHELL's version whenever index.html or sim.js change: installed apps then drop the old copy and reload once.
-const SHELL = 'swish-shell-v5', DATA = 'swish-data-v1', MEDIA = 'swish-media-v1';
+const SHELL = 'swish-shell-v6', DATA = 'swish-data-v1', MEDIA = 'swish-media-v1';
 const SHELL_FILES = ['./', './index.html', './sim.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
