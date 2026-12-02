@@ -3,6 +3,7 @@ name: Update odds and publish
 on:
   # Times are UTC. This runs every 10 minutes from about 9am to 2am US Eastern,
   # which covers props going up through the last West Coast tip-off.
+  # From 11pm Eastern on, each run builds the NEXT day's slate (see ROLLOVER_HOUR in scripts/build_data.py).
   schedule:
     - cron: "*/10 14-23 * * *"
     - cron: "*/10 0-6 * * *"

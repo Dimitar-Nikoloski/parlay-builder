@@ -6,13 +6,21 @@ def get(url):
     req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Accept': '*/*'})
     return json.load(urllib.request.urlopen(req, timeout=30))
 
-def us_eastern_today():
+ROLLOVER_HOUR = 23   # at 11pm Eastern the site moves on to the next day's games
+
+def us_eastern_now():
     now = datetime.datetime.now(datetime.timezone.utc)
     y = now.year  # US DST: second Sunday of March to first Sunday of November, 2am local
     mar = datetime.datetime(y, 3, 8, 7, tzinfo=datetime.timezone.utc); mar += datetime.timedelta(days=(6 - mar.weekday()) % 7)
     nov = datetime.datetime(y, 11, 1, 6, tzinfo=datetime.timezone.utc); nov += datetime.timedelta(days=(6 - nov.weekday()) % 7)
     off = -4 if mar <= now < nov else -5
-    return (now + datetime.timedelta(hours=off)).strftime('%Y%m%d')
+    return now + datetime.timedelta(hours=off)
+
+def us_eastern_today():
+    """The slate to show: today's games until 11pm Eastern, then tomorrow's."""
+    et = us_eastern_now()
+    if et.hour >= ROLLOVER_HOUR: et += datetime.timedelta(days=1)
+    return et.strftime('%Y%m%d')
 
 ESPN = 'https://site.api.espn.com/apis'
 STATS = 'https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/statistics/byathlete?region=us&lang=en&contentorigin=espn&isqualified=false&limit=250&sort=offensive.avgPoints:desc'

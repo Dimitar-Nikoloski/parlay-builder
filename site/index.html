@@ -598,13 +598,16 @@ const inActive=k=>P().legs.some(l=>l.key===k);
 function toggleKey(key,fallback){
   try{navigator.vibrate&&navigator.vibrate(8)}catch(_){}
   const L=P().legs;const i=L.findIndex(l=>l.key===key);
-  if(i>=0)L.splice(i,1);else if(MK[key])L.push({key});else if(fallback)L.push(fallback);
+  if(i>=0)L.splice(i,1);else if(MK[key])L.push(legSnap(MK[key]));else if(fallback)L.push(fallback);
   save();renderAll();
 }
+/* a leg keeps its own label + slate date, so it still reads right after the site moves to the next day */
+function legSnap(m){return{key:m.key,label:m.label,sub:m.sub,game:m.game,slate:D.slateDate}}
 function legInfo(l){
   const m=MK[l.key];
   const tip=gid=>{const g=D.games.find(x=>x.id===gid);return g?" · "+fmtTime(g.date):""};
   if(m)return{label:m.label,sub:(m.sub||"")+tip(m.game),prices:m.prices,game:m.game,prob:modelProb(m),manual:false,pid:m.pid};
+  if(l.odds==null)return{label:l.label||"Leg from an earlier day",sub:(l.sub?l.sub+" · ":"")+"game no longer on the board",prices:{},game:null,prob:null,manual:false,expired:true};
   return{label:l.label,sub:(l.sub||"")+tip(l.game),prices:{},game:l.game,prob:l.prob??null,manual:true,odds:l.odds};
 }
 function priceBtn(m,s){const v=m?.prices[s];if(v==null)return`<span class="na">–</span>`;
@@ -770,7 +773,8 @@ function parlayCard(p,i,r,pref){
       <span>Chance all legs hit: <b class="num">${r.model!=null?(r.model*100).toFixed(1)+"%":"–"}</b>${r.model!=null&&r.bestS?` vs ${(100/r.per[r.bestS].dec).toFixed(1)}% the price implies`:""}</span>
       ${p.asked&&p.legs.length<p.asked?`<span class="warnbox">Only ${p.legs.length} of ${p.asked} legs qualified at ${esc(p.src==="any"?"any source":srcName(p.src))}.</span>`:""}
       ${p.target!=null?`<span class="${p.hitTarget?"pill p-good":"warnbox"}">Target ${p.target>0?"+":""}${p.target} (±99): built at ${esc(p.got)}${p.hitTarget?"":", the closest the qualifying legs allowed"}</span>`:""}
-      ${r.sgp?'<span class="warnbox">Same-game legs: books reprice these as a same-game parlay, usually shorter than shown.</span>':""}</div></div>`;
+      ${r.sgp?'<span class="warnbox">Same-game legs: books reprice these as a same-game parlay, usually shorter than shown.</span>':""}
+      ${r.legs.some(l=>l.expired)?`<span class="warnbox">${r.legs.filter(l=>l.expired).length} leg(s) are from an earlier day. <button class="btn sm" data-rmold="${i}">Remove old legs</button></span>`:""}</div></div>`;
 }
 
 /* ---------- parlay bar under the header + pop-out builder (#parlay) ---------- */
@@ -830,7 +834,7 @@ function pickLegs(cands,accept,done){
   return legs;
 }
 function addQuickParlay(base,legs,extra){
-  parlays.push({name:base+(parlays.some(p=>p.name.startsWith(base))?` (${parlays.length+1})`:""),legs:legs.map(c=>({key:c.m.key})),...extra});
+  parlays.push({name:base+(parlays.some(p=>p.name.startsWith(base))?` (${parlays.length+1})`:""),legs:legs.map(c=>legSnap(c.m)),...extra});
   active=parlays.length-1;save();renderAll();openRoute("parlay");
 }
 function quickPick(n){
@@ -1218,6 +1222,7 @@ document.addEventListener("click",e=>{
     setTimeout(()=>{if(t.isConnected){delete t.dataset.armed;t.classList.remove("armed");t.textContent=was}},4000);return}
   if(t.dataset.qpgo){runOddsPick(t.dataset.qpgo);return}
   if(t.dataset.clear){parlays[+t.dataset.clear].legs=[];save();renderAll();return}
+  if(t.dataset.rmold){const p=parlays[+t.dataset.rmold];p.legs=p.legs.filter(l=>MK[l.key]||l.odds!=null);save();renderAll();return}
   if(t.dataset.goto){document.querySelector(`[data-tab="${t.dataset.goto}"]`).click();return}
 });
 document.addEventListener("click",e=>{const th=e.target.closest("th");if(!th)return;
