@@ -30,8 +30,13 @@ jobs:
           python-version: "3.12"
       - name: Stats, injuries and DraftKings lines (ESPN)
         run: python scripts/build_data.py site/data.json
-      - name: FanDuel, Polymarket and Kalshi odds
+      - name: FanDuel, Polymarket, Kalshi + SportsGameOdds books
         run: python scripts/build_odds.py site/data.json
+        env:
+          # Add this under Settings -> Secrets and variables -> Actions. Never put the key in the code.
+          SGO_API_KEY: ${{ secrets.SGO_API_KEY }}
+          # last SportsGameOdds pull, published with the site, so runs between pulls can reuse it
+          SGO_CACHE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/sgo.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

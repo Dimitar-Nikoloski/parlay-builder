@@ -411,6 +411,7 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 .daytab b{font:700 15px var(--display)}
 .daytab small{font-size:11px;color:var(--muted)}
 .daytab[aria-selected="true"]{border-color:var(--accent);box-shadow:inset 0 -3px 0 var(--accent)}
+.pc .bk{display:block;font:500 9px var(--mono);color:inherit;opacity:.75;line-height:1}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -537,7 +538,7 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 
 <footer class="wrap">
   <div id="src"></div>
-  <div>Exchange prices are the cost of a "Yes" contract and don't include fees; Kalshi and Polymarket don't sell parlays the same way books do, so their parlay price is the combined fair price of the legs. Hard Rock Bet blocks automated access, so it isn't included.</div>
+  <div>Exchange prices are the cost of a "Yes" contract and don't include fees; Kalshi and Polymarket don't sell parlays the same way books do, so their parlay price is the combined fair price of the legs. BetMGM, Caesars, ESPN BET, Bovada and other books come from SportsGameOdds, which is pulled a few times a day; FanDuel, Kalshi, Polymarket and DraftKings game lines refresh every 10 minutes.</div>
   <div>Recent hit rates describe the past, not the next game. Bet only what you can afford to lose. Problem gambling help: 1-800-GAMBLER.</div>
 </footer>
 
@@ -546,7 +547,12 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const STATS=[["pts","PTS"],["reb","REB"],["ast","AST"],["tpm","3PM"],["pra","P+R+A"],["pr","P+R"],["pa","P+A"],["ra","R+A"],["stl","STL"],["blk","BLK"]];
 const SL=Object.fromEntries(STATS);
-const SRC=["dk","fd","pm","ks"];
+/* every source in the data, books first, exchanges last; filled in when data loads */
+let SRC=["dk","fd","pm","ks"];
+const SRC_ORDER=["dk","fd","mgm","czr","espn","fan","br","hr","bov","pb","uni","wh","bol","myb","lv","pm","ks"];
+const GAME_SRC_PICK=["dk","fd","mgm","czr"];   // the four columns shown on each game card (plus Best)
+function setSources(){const ok=Object.entries(D.sources||{}).filter(([,v])=>v.ok).map(([k])=>k);
+  SRC=[...SRC_ORDER.filter(k=>ok.includes(k)),...ok.filter(k=>!SRC_ORDER.includes(k))]}
 let D,MK={},PROPIDX={},stat="pts",sortKey="h10",sortDir=-1,lines={},tSort="w",tDir=-1,oType="all",oLimit=150;
 let parlays=[],active=0;
 try{const s=JSON.parse(localStorage.getItem("pb-parlays")||"null");if(s&&s.parlays){parlays=s.parlays;active=s.active||0}}catch(e){}
@@ -564,7 +570,7 @@ const f1=x=>x==null?"–":(+x).toFixed(1);
 const hrCls=r=>r==null?"p-mid":r>=.8?"p-good":r>=.6?"p-q":r<.4?"p-out":"p-mid";
 function best(m){let b=null;for(const s of SRC){const v=m.prices[s];if(v!=null&&(b==null||amToDec(v)>amToDec(m.prices[b])))b=s}return b}
 const srcName=s=>D.sources?.[s]?.name||s;
-const srcShort={dk:"DK",fd:"FD",pm:"Poly",ks:"Kalshi"};
+const srcShort=new Proxy({dk:"DK",fd:"FD",pm:"Poly",ks:"Kalshi",mgm:"MGM",czr:"CZR",espn:"ESPN",bov:"BOV",pb:"PB",uni:"UNI",wh:"WH",br:"BR",fan:"FAN",hr:"HR",bol:"BOL",myb:"MYB",lv:"LV"},{get:(o,k)=>o[k]||String(k).toUpperCase()});
 
 /* ---------- player helpers ---------- */
 const defLine=avg=>Math.max(0.5,Math.round(avg)-0.5);
@@ -634,8 +640,9 @@ function priceBtn(m,s){const v=m?.prices[s];if(v==null)return`<span class="na">�
 
 /* ---------- slate ---------- */
 function renderSources(){
-  $("#srcs").innerHTML=Object.entries(D.sources||{}).map(([k,s])=>{const n=D.markets.filter(m=>m.prices[k]!=null).length;
-    return`<span class="src"><span class="dot ${s.ok?"":"off"}"></span><b>${esc(s.name)}</b> ${s.ok?`<span class="pm">${n.toLocaleString()} prices${s.note?" · "+esc(s.note):""}</span>`:`<span class="pm">${esc(s.note||"unavailable")}</span>`}</span>`}).join("");
+  const order=[...SRC,...Object.keys(D.sources||{}).filter(k=>!SRC.includes(k))];
+  $("#srcs").innerHTML=order.map(k=>[k,D.sources[k]]).map(([k,s])=>{const n=D.markets.filter(m=>m.prices[k]!=null).length;
+    return`<span class="src"><span class="dot ${s.ok?"":"off"}"></span><b>${esc(s.name)}</b> ${s.ok?`<span class="pm">${n.toLocaleString()} prices${s.note?" · "+esc(s.note):""}${s.asOf?" · "+esc(ago(s.asOf)):""}</span>`:`<span class="pm">${esc(s.note||"unavailable")}</span>`}</span>`}).join("");
 }
 function renderDayTabs(){
   const ds=D.days||[...new Set(D.games.map(g=>g.day))];
@@ -666,7 +673,7 @@ function mainLine(gid,type,team){ // the spread/total line with the most sources
   return ms[0];
 }
 function renderGames(){
-  const gl=dayGames();
+  const gl=dayGames(),GS=SRC.filter(s=>GAME_SRC_PICK.includes(s));
   $("#games").innerHTML=gl.length?gl.map(g=>{
     const T=D.teams,o=g.odds||{};
     const side=(sd)=>{const t=g[sd],tm=T[t.abbr]||{},home=sd==="home";
@@ -683,8 +690,8 @@ function renderGames(){
     if(o.mlHomeOpen&&o.mlHomeOpen!==o.mlHome)mv.push(`${g.home.abbr} ML ${o.mlHomeOpen} → ${o.mlHome}`);
     return`<article class="game tap" data-game="${esc(g.id)}"><div class="gh"><span class="ghtxt"><span class="ghname">${esc(g.away.name)} at ${esc(g.home.name)}</span><span class="num ghtime">${g.state==="pre"?fmtTime(g.date):`<span class="pill ${g.state==="in"?"p-q":"p-mid"}">${esc(gameStatus(g))}</span>`}</span></span><button class="btn sm ghbtn" data-game="${esc(g.id)}">Players &amp; matchup →</button></div>
       <div class="teams2">${side("away")}${side("home")}</div>
-      ${g.state!=="pre"?`<div class="move">${g.state==="post"?"Game over. Player game logs update with this box score on the next refresh.":"In progress. Props come off the board at tip-off."}</div>`:`<div style="overflow-x:auto"><table class="oddsT"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}</tr></thead>
-      <tbody>${rows.filter(r=>r[1]).map(([l,m])=>`<tr><td>${esc(l)}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}</tr>`).join("")||`<tr><td colspan="5" class="pm">Lines not posted yet.</td></tr>`}</tbody></table></div>
+      ${g.state!=="pre"?`<div class="move">${g.state==="post"?"Game over. Player game logs update with this box score on the next refresh.":"In progress. Props come off the board at tip-off."}</div>`:`<div style="overflow-x:auto"><table class="oddsT"><thead><tr><th>Bet</th>${GS.map(s=>`<th>${srcShort[s]}</th>`).join("")}<th>Best</th></tr></thead>
+      <tbody>${rows.filter(r=>r[1]).map(([l,m])=>{const b=best(m);return`<tr><td>${esc(l)}</td>${GS.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}<td>${b?`<button class="pc ${inActive(m.key)?"on":"best"}" data-key="${esc(m.key)}" title="${esc(srcName(b))}">${fmtAm(m.prices[b])}<small class="bk">${srcShort[b]}</small></button>`:'<span class="na">–</span>'}</td></tr>`}).join("")||`<tr><td colspan="6" class="pm">Lines not posted yet.</td></tr>`}</tbody></table></div>
       <div class="move">${mv.length?"DraftKings line moves: "+esc(mv.join(" · ")):"No DraftKings line movement from open."}</div>`}
       <div class="inj"><span class="lbl">Injury report</span>${inj.length?inj.map(i=>`<div class="i">${injPill(i)}<span><b>${esc(i.team)}</b> ${esc(i.player)}</span></div>`).join(""):'<span class="pm">Nobody listed.</span>'}</div></article>`}).join(""):`<p class="sub">No NBA games on this day.</p>`;
 }
@@ -976,7 +983,7 @@ function qpPanel(S){
     <button class="btn primary qpgo" data-qpgo="${S}">${qpGoText(S)}</button>
     <p class="pm" style="margin:0">Pays within 99 of your odds. On Auto, the site uses however many legs give the best chance to hit (never more than 2 per +100).</p>
   </div>
-  <label class="qpsrc"><span class="pm">Every leg bettable at</span><select data-qpsrc>${[["fd","FanDuel"],["ks","Kalshi"],["pm","Polymarket"],["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${l}</option>`).join("")}</select></label>
+  <label class="qpsrc"><span class="pm">Every leg bettable at</span><select data-qpsrc>${[...SRC.map(k=>[k,srcName(k)]),["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${esc(l)}</option>`).join("")}</select></label>
   <p class="pm qpmsg" role="status"></p>
 </div>`}
 function qpGoText(S){const d=qpUI.odds[S];return d?`Build the most likely ${qpUI.sign[S]}${d} parlay`:"Pick or type odds"}
@@ -1283,6 +1290,7 @@ function load(){
   return fetch("data.json?t="+Date.now(),{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(d=>{
     if(!firstLoad&&d.oddsAt===lastStamp){updateMeta();return}
     lastStamp=d.oddsAt;D=d;D.markets=D.markets||[];MK={};PROPIDX={};
+    setSources();
     D.markets.forEach(m=>{MK[m.key]=m;if(m.type==="prop"&&m.pid)(PROPIDX[m.pid+"|"+m.stat]=PROPIDX[m.pid+"|"+m.stat]||[]).push(m)});
     $("#src").textContent=`Data: ESPN (stats, injuries, DraftKings lines), FanDuel, Polymarket, Kalshi. Odds snapshot ${d.oddsAt?new Date(d.oddsAt).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):""}. The page checks for new odds every 2 minutes.`;
     const gopts=d.games.filter(g=>g.state==="pre").map(g=>`<option value="${esc(g.id)}">${esc(dayLabel(g.day))} · ${esc(g.away.abbr)} @ ${esc(g.home.abbr)}</option>`).join("");

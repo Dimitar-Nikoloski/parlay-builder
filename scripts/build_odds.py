@@ -1,6 +1,6 @@
 """Adds a normalized multi-source `markets` list to site/data.json.
 Sources: DraftKings (via ESPN feed), FanDuel, Polymarket, Kalshi."""
-import json, sys, re, unicodedata, urllib.request, collections, datetime
+import json, sys, os, re, unicodedata, urllib.request, urllib.parse, collections, datetime
 DATA = sys.argv[1] if len(sys.argv) > 1 else 'site/data.json'
 D = json.load(open(DATA, encoding='utf-8'))
 UA = {'User-Agent': 'Mozilla/5.0', 'Accept': '*/*'}
@@ -189,13 +189,119 @@ for series in ['KXNBAGAME', 'KXNBASPREAD', 'KXNBATOTAL', *KSTAT]:
             name = (m.get('yes_sub_title') or m.get('title', '')).split(':')[0].strip(); ln = float(m['floor_strike'])
             add_prop(name, KSTAT[series], 'over', ln, 'ks', yes, g); add_prop(name, KSTAT[series], 'under', ln, 'ks', no, g)
 
+
+# ---------- SportsGameOdds (many sportsbooks in one feed) ----------
+# The free plan allows 2,500 events a month, so the feed is pulled only a few times a day, for the
+# next ~18 hours of games, and cached in site/sgo.json. Other runs reuse that cache (it is also
+# published with the site, so GitHub runs read the previous copy back from the live site).
+SGO_KEY = os.environ.get('SGO_API_KEY', '').strip()
+SGO_CACHE = os.path.join(os.path.dirname(os.path.abspath(DATA)), 'sgo.json')
+SGO_HOURS_ET = {11, 14, 17, 19, 21}          # pull at these Eastern hours (first run of the hour)
+SGO_MONTH_BUDGET = 2300                      # stop pulling before the plan's 2,500/month cap
+SGO_BOOKS = {'draftkings': ('dk', 'DraftKings'), 'fanduel': ('fd', 'FanDuel'), 'betmgm': ('mgm', 'BetMGM'),
+             'caesars': ('czr', 'Caesars'), 'espnbet': ('espn', 'ESPN BET'), 'bovada': ('bov', 'Bovada'),
+             'pointsbet': ('pb', 'PointsBet'), 'unibet': ('uni', 'Unibet'), 'williamhill': ('wh', 'William Hill'),
+             'betrivers': ('br', 'BetRivers'), 'fanatics': ('fan', 'Fanatics'), 'hardrockbet': ('hr', 'Hard Rock Bet'),
+             'betonline': ('bol', 'BetOnline'), 'mybookie': ('myb', 'MyBookie'), 'lowvig': ('lv', 'LowVig')}
+SGO_STAT = {'points': 'pts', 'rebounds': 'reb', 'assists': 'ast', 'threePointersMade': 'tpm', 'steals': 'stl', 'blocks': 'blk',
+            'points+rebounds+assists': 'pra', 'points+rebounds': 'pr', 'points+assists': 'pa', 'rebounds+assists': 'ra'}
+def sgo_get(path, **params):
+    q = urllib.parse.urlencode(params)
+    req = urllib.request.Request(f'https://api.sportsgameodds.com/v2/{path}?{q}', headers={**UA, 'x-api-key': SGO_KEY})
+    return json.load(urllib.request.urlopen(req, timeout=40))
+def et_now():
+    now = datetime.datetime.now(datetime.timezone.utc); y = now.year
+    mar = datetime.datetime(y, 3, 8, 7, tzinfo=datetime.timezone.utc); mar += datetime.timedelta(days=(6 - mar.weekday()) % 7)
+    nov = datetime.datetime(y, 11, 1, 6, tzinfo=datetime.timezone.utc); nov += datetime.timedelta(days=(6 - nov.weekday()) % 7)
+    return now + datetime.timedelta(hours=-4 if mar <= now < nov else -5)
+def sgo_load_cache():
+    try: return json.load(open(SGO_CACHE, encoding='utf-8'))
+    except Exception: pass
+    url = os.environ.get('SGO_CACHE_URL')            # previous copy published with the live site
+    if url:
+        try: return get(url + ('&' if '?' in url else '?') + 't=' + str(int(datetime.datetime.now().timestamp())))
+        except Exception as e: print('SGO cache download failed', e)
+    return None
+def sgo_trim(ev):
+    """Keep only what the site uses: full-game moneyline, spread, total and the player props we show."""
+    keep = {}
+    for k, o in (ev.get('odds') or {}).items():
+        if o.get('periodID') != 'game': continue
+        bt, st, ent = o.get('betTypeID'), o.get('statID'), o.get('statEntityID')
+        if not ((bt in ('ml', 'sp') and ent in ('home', 'away') and st == 'points') or (bt == 'ou' and ent == 'all' and st == 'points')
+                or (bt == 'ou' and o.get('playerID') and st in SGO_STAT)): continue
+        keep[k] = {x: o.get(x) for x in ('statID', 'statEntityID', 'betTypeID', 'sideID', 'playerID')}
+        keep[k]['byBookmaker'] = {b: {x: d.get(x) for x in ('odds', 'spread', 'overUnder')} for b, d in (o.get('byBookmaker') or {}).items() if d.get('available')}
+    pl = {pid: {'name': p.get('name')} for pid, p in (ev.get('players') or {}).items()}
+    return {'eventID': ev.get('eventID'), 'startsAt': (ev.get('status') or {}).get('startsAt'),
+            'teams': {h: {'long': ((ev.get('teams') or {}).get(h) or {}).get('names', {}).get('long')} for h in ('home', 'away')},
+            'players': pl, 'odds': keep}
+sgo, sgo_note = sgo_load_cache(), ''
+et = et_now()
+due = SGO_KEY and (os.environ.get('SGO_FORCE') == '1' or not sgo or (et.hour in SGO_HOURS_ET and et.minute < 10)
+                   or (sgo and (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(sgo['fetchedAt'].replace('Z', '+00:00'))).total_seconds() > 6 * 3600 and 10 <= et.hour <= 22))
+if due:
+    try:
+        use = sgo_get('account/usage')['data']['rateLimits']['per-month']
+        used = int(use.get('current-entities') or 0)
+        if used >= SGO_MONTH_BUDGET:
+            due = False; sgo_note = f'Monthly limit nearly used ({used}/{use.get("max-entities")}); showing the last pull'
+            print('SGO skipped:', sgo_note)
+    except Exception as e:
+        print('SGO usage check failed', e)
+if due:
+    try:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        params = dict(leagueID='NBA', oddsAvailable='true', started='false', limit=50,
+                      startsBefore=(now + datetime.timedelta(hours=int(os.environ.get('SGO_WINDOW_H', '18')))).strftime('%Y-%m-%dT%H:%M:%SZ'))
+        evs, cursor = [], None
+        for _ in range(4):
+            j = sgo_get('events', **params, **({'cursor': cursor} if cursor else {}))
+            evs += j.get('data') or []; cursor = j.get('nextCursor')
+            if not cursor: break
+        sgo = {'fetchedAt': now.strftime('%Y-%m-%dT%H:%MZ'), 'events': [sgo_trim(e) for e in evs]}
+        json.dump(sgo, open(SGO_CACHE, 'w', encoding='utf-8'), separators=(',', ':'))
+        print('SGO pulled', len(evs), 'events')
+    except Exception as e:
+        print('SGO pull failed', e)
+elif not SGO_KEY:
+    print('SGO skipped: no SGO_API_KEY set')
+sgo_books_seen, sgo_prop_srcs = {}, set()
+for ev in (sgo or {}).get('events', []):
+    ta = {h: team_abbr((ev['teams'].get(h) or {}).get('long')) for h in ('home', 'away')}
+    g = game_for(ta['away'], ta['home'], when=ev.get('startsAt'))
+    if not g: continue
+    for o in ev['odds'].values():
+        bt, side, ent = o['betTypeID'], o['sideID'], o['statEntityID']
+        for book, d in o['byBookmaker'].items():
+            src, nm = SGO_BOOKS.get(book, (book[:6], book.title()))
+            try: am = int(str(d.get('odds')).replace('+', ''))
+            except Exception: continue
+            sgo_books_seen[src] = nm
+            try:
+                if bt == 'ml': add_ml(g, ta[ent], src, am)
+                elif bt == 'sp': add_sp(g, ta[ent], float(d['spread']), src, am)
+                elif bt == 'ou' and ent == 'all': add_tot(g, side, float(d['overUnder']), src, am)
+                elif bt == 'ou' and o.get('playerID'):
+                    add_prop((ev['players'].get(o['playerID']) or {}).get('name') or '', SGO_STAT[o['statID']], side, float(d['overUnder']), src, am, g)
+                    sgo_prop_srcs.add(src)
+            except (TypeError, ValueError, KeyError):
+                continue
+
 markets = [m for m in M.values() if m.get('game') and (m['type'] != 'prop' or m.get('player'))]
 D['markets'] = markets
-D['sources'] = {'dk': {'name': 'DraftKings', 'kind': 'book', 'ok': bool(log['dk']), 'note': 'Game lines via ESPN'},
-                'fd': {'name': 'FanDuel', 'kind': 'book', 'ok': bool(log['fd'])},
-                'pm': {'name': 'Polymarket', 'kind': 'exchange', 'ok': bool(log['pm']), 'note': 'Ask price'},
-                'ks': {'name': 'Kalshi', 'kind': 'exchange', 'ok': bool(log['ks']), 'note': 'Ask price, before fees'},
-                'hr': {'name': 'Hard Rock Bet', 'kind': 'book', 'ok': False, 'note': 'Blocks automated access'}}
+sgo_at = (sgo or {}).get('fetchedAt')
+src_info = {'dk': {'name': 'DraftKings', 'kind': 'book'}, 'fd': {'name': 'FanDuel', 'kind': 'book'},
+            'pm': {'name': 'Polymarket', 'kind': 'exchange', 'note': 'Ask price'},
+            'ks': {'name': 'Kalshi', 'kind': 'exchange', 'note': 'Ask price, before fees'}}
+for src, nm in sgo_books_seen.items():
+    src_info.setdefault(src, {'name': nm, 'kind': 'book'})
+    if src not in ('dk', 'fd'): src_info[src]['note'] = 'via SportsGameOdds'; src_info[src]['asOf'] = sgo_at
+src_info['dk']['note'] = 'Game lines via ESPN' + (', props via SportsGameOdds' if 'dk' in sgo_prop_srcs else '')
+for src, v in src_info.items(): v['ok'] = bool(log[src])
+if 'hr' not in sgo_books_seen: src_info['hr'] = {'name': 'Hard Rock Bet', 'kind': 'book', 'ok': False, 'note': 'Not in the feed'}
+D['sources'] = src_info
+D['sgo'] = {'at': sgo_at, 'note': sgo_note, 'events': len((sgo or {}).get('events', []))}
 D['oddsAt'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
 json.dump(D, open(DATA, 'w', encoding='utf-8'), separators=(',', ':'))
 print('prices by source', dict(log)); print('markets', len(markets), collections.Counter(m['type'] for m in markets))

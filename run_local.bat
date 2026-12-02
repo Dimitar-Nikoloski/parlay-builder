@@ -1,6 +1,8 @@
 @echo off
 REM Pulls fresh odds every 5 minutes and serves the site at http://localhost:8000
 cd /d "%~dp0"
+REM SportsGameOdds key lives in sgo_key.txt next to this file (git ignores it)
+if exist sgo_key.txt set /p SGO_API_KEY=<sgo_key.txt
 start "SWISH list server" python -m http.server 8000 -d site
 start "" http://localhost:8000
 :loop
