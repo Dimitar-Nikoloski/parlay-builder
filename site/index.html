@@ -412,6 +412,43 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 .daytab small{font-size:11px;color:var(--muted)}
 .daytab[aria-selected="true"]{border-color:var(--accent);box-shadow:inset 0 -3px 0 var(--accent)}
 .pc .bk{display:block;font:500 9px var(--mono);color:inherit;opacity:.75;line-height:1}
+.statrow{position:relative;display:flex;align-items:center;gap:8px;margin:8px 0 12px}
+.statscroll{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;scroll-behavior:smooth;flex:1;min-width:0;padding:2px}
+.statscroll::-webkit-scrollbar{display:none}
+.spill{flex:none;font:600 13px var(--body);border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:10px;padding:9px 16px;cursor:pointer;white-space:nowrap}
+.spill:hover{border-color:var(--muted)}
+.spill[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.spill.alt{color:var(--muted);background:var(--surface-2)}
+.spill.alt span{font-size:10px;margin-left:2px}
+.spill.h2hbtn{border-style:dashed}
+.spill.h2hbtn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);border-style:solid}
+.spill:disabled{opacity:.45;cursor:not-allowed}
+.srarrow{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);color:var(--fg);font:700 18px/1 var(--body);cursor:pointer}
+.betbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px;margin:0 0 8px;border:1px solid var(--line);border-top:2px solid var(--accent);border-radius:12px;background:var(--surface)}
+.bb-sel{position:relative;display:inline-flex}
+.bb-sel select{appearance:none;-webkit-appearance:none;font:700 16px var(--mono);background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:10px 30px 10px 12px;cursor:pointer;max-width:240px}
+.bb-sel::after{content:"▾";position:absolute;right:11px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--muted);pointer-events:none}
+.bb-book select{font:600 13px var(--body);max-width:150px}
+.bb-side{display:inline-flex;align-items:baseline;gap:6px;font:600 13px var(--body);border:1px solid var(--line);background:var(--surface-2);color:var(--muted);border-radius:10px;padding:10px 14px;cursor:pointer}
+.bb-side b{font:700 15px var(--mono);color:var(--fg)}
+.bb-side small{font:500 10px var(--mono);color:var(--muted)}
+.bb-side.on.over{border-color:var(--good);background:var(--good-bg);color:var(--good)}.bb-side.on.over b{color:var(--good)}
+.bb-side.on.under{border-color:var(--bad);background:var(--bad-bg);color:var(--bad)}.bb-side.on.under b{color:var(--bad)}
+.bb-pick{font:700 13px var(--body);letter-spacing:.04em;text-transform:uppercase;border:0;border-radius:10px;padding:11px 22px;background:var(--accent);color:var(--accent-ink);cursor:pointer;box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 35%,transparent)}
+.bb-pick.on{background:var(--good);color:#fff;box-shadow:none}
+.bb-hit{margin-left:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:10px;padding:6px 14px;min-width:96px;background:var(--surface-2)}
+.bb-hit small{font:600 9px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.bb-hit b{font:800 22px/1.1 var(--display)}
+.bb-hit span{font:500 11px var(--mono);color:var(--muted)}
+.bb-hit.good b{color:var(--good)}.bb-hit.bad b{color:var(--bad)}
+@media (max-width:700px){
+  .betbar{gap:8px}
+  .bb-sel{flex:1 1 40%}.bb-sel select{width:100%;max-width:none}
+  .bb-side{flex:1 1 0;justify-content:center}
+  .bb-pick{flex:1 1 0}
+  .bb-hit{margin-left:0;flex:1 1 0;min-width:0}
+  .srarrow{display:none}
+}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -1014,7 +1051,7 @@ function logo(abbr,sz=20){const t=D&&D.teams[abbr];return t&&t.logo?`<img class=
 function head(p,sz=32){return p&&p.img?`<img class="head" src="${esc(p.img)}" width="${sz}" height="${sz}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`:`<span class="head" style="width:${sz}px;height:${sz}px"></span>`}
 
 /* ---------- detail views (#game-ID / #player-ID) ---------- */
-let mStat="pts",mH2H=false;const mLines={};
+let mStat="pts",mH2H=false,mSide="over",mBook="best";const mLines={};
 /* Lines worth checking for this player and stat: from about 40% of his average up to
    about 150% (or his best game), every .5, plus any line the books posted outside that. */
 function lineRange(p,s,extra){
@@ -1035,13 +1072,13 @@ function gameRows(gs){return gs.map(g=>`<tr><td class="num">${esc(g.d.slice(5).r
   <td class="num">${g.fgm!=null?g.fgm+"-"+g.fga:"–"}</td><td class="num">${g.stl}</td><td class="num">${g.blk}</td><td class="num">${g.tov??"–"}</td><td class="num">${val(g,"pra")}</td></tr>`).join("")}
 const GLHEAD=`<tr><th>Date</th><th>Opp</th><th>Result</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PT</th><th>FG</th><th>STL</th><th>BLK</th><th>TO</th><th>PRA</th></tr>`;
 
-function bigChart(gs,s,line){
+function bigChart(gs,s,line,side="over"){
   gs=gs.slice().reverse();if(!gs.length)return"";
   const W=720,H=220,L=30,B=38,T=18,R=8,vs=gs.map(g=>val(g,s)),mx=Math.max(line*1.4,...vs,1);
   const bw=(W-L-R)/gs.length,y=v=>H-B-(v/mx)*(H-B-T);
   let o=`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${SL[s]} by game">`;
   [0,.5,1].forEach(f=>{const v=Math.round(mx*f);o+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end" font-size="10" fill="var(--muted)">${v}</text>`});
-  gs.forEach((g,i)=>{const v=vs[i],x=L+i*bw+3,w=Math.max(4,bw-6),ok=v>line;
+  gs.forEach((g,i)=>{const v=vs[i],x=L+i*bw+3,w=Math.max(4,bw-6),ok=side==="under"?v<line:v>line;
     o+=`<rect x="${x}" y="${y(v)}" width="${w}" height="${Math.max(1,H-B-y(v))}" rx="2" fill="var(${ok?"--accent":"--bar-under"})"><title>${esc(g.d)} ${esc(g.at)} ${esc(g.opp)}: ${v}</title></rect>
     <text x="${x+w/2}" y="${y(v)-4}" text-anchor="middle" font-size="10" font-weight="600" fill="var(--fg)">${v}</text>
     <text x="${x+w/2}" y="${H-B+14}" text-anchor="middle" font-size="9" fill="var(--muted)">${esc(g.opp)}</text>
@@ -1054,13 +1091,17 @@ function playerView(p){
   const o=oppOf(p.team),opp=o&&o.opp,ot=opp&&D.teams[opp],inj=injOf(p.name),log=p.log||[];
   const vsNow=opp?log.filter(g=>g.opp===opp):[],vsPrev=p.h2hPrev||[],h2h=[...vsNow,...vsPrev];
   const mainL=lineFor(p,mStat),line=mLines[p.id+"|"+mStat]??mainL;
-  const hrAt=(gs,ln)=>{if(!gs.length)return{t:"–",r:null};const h=gs.filter(g=>val(g,mStat)>ln).length;return{t:`${h}/${gs.length}`,r:h/gs.length}};
+  const side=mSide,hitG=(g,ln)=>side==="under"?val(g,mStat)<ln:val(g,mStat)>ln;
+  const hrAt=(gs,ln)=>{if(!gs.length)return{t:"–",r:null};const h=gs.filter(g=>hitG(g,ln)).length;return{t:`${h}/${gs.length}`,r:h/gs.length}};
   const hr=gs=>hrAt(gs,line);
   // every line posted for this stat (alt lines), plus the main line and any line typed in
   const posted=(PROPIDX[p.id+"|"+mStat]||[]);
   const altSet=new Set(posted.map(m=>m.line));altSet.add(mainL);altSet.add(line);
   const alts=[...altSet].sort((a,b)=>a-b);
-  const priceAt=(ln,side)=>{const m=MK[propKey(p,mStat,side,ln)];if(!m)return null;const b=best(m);return b?{m,b}:null};
+  const priceAt=(ln,sd)=>{const m=MK[propKey(p,mStat,sd,ln)];if(!m)return null;const b=best(m);return b?{m,b}:null};
+  // price for the bet bar: the chosen book, or the best price when "Best" is picked
+  const priceBar=sd=>{const m=MK[propKey(p,mStat,sd,line)];if(!m)return null;const b=mBook==="best"?best(m):(m.prices[mBook]!=null?mBook:null);return{m,b,am:b?m.prices[b]:null}};
+  const booksHere=SRC.filter(s=>posted.some(m=>m.prices[s]!=null)||(MK[propKey(p,mStat,"under",line)]?.prices[s]!=null));
   const home=log.filter(g=>g.at==="vs"),away=log.filter(g=>g.at==="@");
   const tonightSide=o?(o.at==="@"?away:home):[];
   const cards=[["Last 5",log.slice(0,5)],["Last 10",log.slice(0,10)],["Last 15",log.slice(0,15)],["Season",log],[o?(o.at==="@"?"Road":"Home"):"Home",tonightSide],[`vs ${opp||"opp"}`,h2h]];
@@ -1070,15 +1111,28 @@ function playerView(p){
     <div class="facts"><span>${logo(p.team,18)} <b>${esc(D.teams[p.team]?.name||p.team)}</b></span><span>${esc(p.pos||"")}</span>${p.age?`<span>Age <b>${p.age}</b></span>`:""}${p.debut?`<span>In NBA since <b>${p.debut}</b></span>`:""}
     ${o?`<span>${o.g.state==="pre"?"Next game":o.g.state==="in"?"Playing now":"Last game"} <b>${esc(o.at)} ${logo(opp,16)} ${esc(opp)}</b> · ${o.g.state==="pre"?fmtTime(o.g.date):esc(gameStatus(o.g))} · ${esc(opp)} defense #${ot?.defRank??"–"} (allows ${f1(ot?.oppg)} PPG)</span>`:""}</div>
     ${inj?`<div class="warnbox" style="margin-top:8px">${injPill(inj)} ${esc(inj.detail||"")}</div>`:""}</div></div>
-  <section><h3>Hit rates</h3><div class="chips" style="margin:8px 0 10px">${STATS.map(([k,l])=>`<button class="chip" aria-pressed="${k===mStat}" data-mstat="${k}">${l}</button>`).join("")}<button class="chip h2hbtn" aria-pressed="${mH2H&&h2h.length>0}" data-mh2h ${h2h.length?"":"disabled title=\"No games against this team this season or last\""}>H2H${opp?" vs "+esc(opp):""}</button></div>
-    <div class="altrow"><label class="lbl" for="mLineSel">Line</label>
-      <select id="mLineSel" class="lineSel" data-mlinesel>${lineRange(p,mStat,alts).map(ln=>{const ov=priceAt(ln,"over"),h=hrAt(log.slice(0,10),ln);
-        return`<option value="${ln}" ${ln===line?"selected":""}>Over ${ln}${ln===mainL&&bookLine(p,mStat)!=null?"  ★ main line":""}  ·  L10 ${h.t}${ov?`  ·  ${fmtAm(ov.m.prices[ov.b])} ${srcShort[ov.b]}`:""}</option>`}).join("")}</select>
-      <button class="btn sm" data-mstep="-1" aria-label="Lower line">−</button><button class="btn sm" data-mstep="1" aria-label="Higher line">+</button></div>
-    <p class="pm" style="margin:0 0 8px">Over ${line} ${SL[mStat]}${line===mainL&&bookLine(p,mStat)!=null?" (★ main line the books are offering)":posted.some(m=>m.line===line)?" (alt line)":bookLine(p,mStat)==null&&line===mainL?" (no posted line, half a point under his season average)":" (your line)"}</p>
+  <section><h3>Hit rates</h3>
+    <div class="statrow"><div class="statscroll" id="statScroll">${STATS.map(([k,l])=>{const nl=new Set((PROPIDX[p.id+"|"+k]||[]).map(m=>m.line)).size;
+        return`<button class="spill" aria-pressed="${k===mStat}" data-mstat="${k}">${l}</button>${nl>1?`<button class="spill alt" data-malt="${k}" title="${nl} posted lines">Alt ${l} <span aria-hidden="true">▾</span></button>`:""}`}).join("")}
+      <button class="spill h2hbtn" aria-pressed="${mH2H&&h2h.length>0}" data-mh2h ${h2h.length?"":"disabled title=\"No games against this team this season or last\""}>H2H${opp?" vs "+esc(opp):""}</button></div>
+      <button class="srarrow" data-mscroll aria-label="More stats">›</button></div>
+    ${(()=>{const ov=priceBar("over"),un=priceBar("under"),cur=side==="under"?un:ov,h=hrAt(log.slice(0,10),line);
+      const picked=cur&&inActive(cur.m.key)||inActive(propKey(p,mStat,side,line));
+      const pct=h.r==null?"–":Math.round(h.r*100)+"%";
+      return`<div class="betbar">
+      <label class="bb-sel bb-book" title="Sportsbook"><select data-mbook aria-label="Sportsbook">
+        <option value="best" ${mBook==="best"?"selected":""}>Best price</option>${booksHere.map(s=>`<option value="${s}" ${mBook===s?"selected":""}>${esc(srcName(s))}</option>`).join("")}</select></label>
+      <label class="bb-sel bb-line" title="Line"><select id="mLineSel" data-mlinesel aria-label="Line">${lineRange(p,mStat,alts).map(ln=>{const o2=priceAt(ln,side),h2=hrAt(log.slice(0,10),ln);
+        return`<option value="${ln}" ${ln===line?"selected":""}>${ln} ${SL[mStat]}${ln===mainL&&bookLine(p,mStat)!=null?" ★":""} · L10 ${h2.t}${o2?` · ${fmtAm(o2.m.prices[o2.b])}`:""}</option>`}).join("")}</select></label>
+      <button class="bb-side ${side==="over"?"on over":""}" data-mside="over" aria-pressed="${side==="over"}">O <b>${ov&&ov.am!=null?fmtAm(ov.am):"–"}</b>${ov&&ov.b&&mBook==="best"?`<small>${srcShort[ov.b]}</small>`:""}</button>
+      <button class="bb-side ${side==="under"?"on under":""}" data-mside="under" aria-pressed="${side==="under"}">U <b>${un&&un.am!=null?fmtAm(un.am):"–"}</b>${un&&un.b&&mBook==="best"?`<small>${srcShort[un.b]}</small>`:""}</button>
+      <button class="bb-pick ${picked?"on":""}" data-mpick>${picked?"✓ Picked":"<span aria-hidden=\"true\">◎</span> Pick"}</button>
+      <div class="bb-hit ${h.r==null?"":h.r>=.7?"good":h.r<.4?"bad":""}"><small>Hit rate</small><b>${pct}</b> <span>(${h.t})</span></div>
+    </div>`})()}
+    <p class="pm" style="margin:0 0 8px">${side==="under"?"Under":"Over"} ${line} ${SL[mStat]}${line===mainL&&bookLine(p,mStat)!=null?" · ★ main line the books are offering":posted.some(m=>m.line===line)?" · alt line":bookLine(p,mStat)==null&&line===mainL?" · no posted line, half a point under his season average":" · not posted, checking your own line"}. Hit rates below count games that went ${side==="under"?"under":"over"}.</p>
     <div class="hits">${cards.map(([l,gs])=>{const h=hr(gs),a=avgOf(gs);return`<div class="hitc"><span class="lbl">${esc(l)}</span><span class="v ${h.r==null?"":h.r>=.7?"delta-up":h.r<.4?"delta-dn":""}">${h.t}</span><span class="pm">avg ${a?f1(gs.reduce((t,g)=>t+val(g,mStat),0)/gs.length):"–"}</span></div>`}).join("")}</div></section>
-  <section>${mH2H&&h2h.length?`<div class="charthd"><span><b>H2H vs ${logo(opp,16)} ${esc(opp)}</b> · this season and last</span><span class="pm"><b class="num">${hr(h2h).t}</b> over ${line} · avg <b class="num">${f1(h2h.reduce((t,g)=>t+val(g,mStat),0)/h2h.length)}</b> ${SL[mStat]}</span></div>${bigChart(h2h.slice(0,15),mStat,line)}`
-    :log.length?`<div class="charthd"><span><b>Last ${Math.min(15,log.length)} games</b></span></div>${bigChart(log.slice(0,15),mStat,line)}`:'<p class="pm">No game log this season.</p>'}</section>
+  <section>${mH2H&&h2h.length?`<div class="charthd"><span><b>H2H vs ${logo(opp,16)} ${esc(opp)}</b> · this season and last</span><span class="pm"><b class="num">${hr(h2h).t}</b> ${side} ${line} · avg <b class="num">${f1(h2h.reduce((t,g)=>t+val(g,mStat),0)/h2h.length)}</b> ${SL[mStat]}</span></div>${bigChart(h2h.slice(0,15),mStat,line,side)}`
+    :log.length?`<div class="charthd"><span><b>Last ${Math.min(15,log.length)} games</b></span></div>${bigChart(log.slice(0,15),mStat,line,side)}`:'<p class="pm">No game log this season.</p>'}</section>
   ${log.length&&alts.length>1?`<section><h3>Alt lines · ${SL[mStat]}</h3><p class="pm" style="margin:4px 0 8px">How often he went over each line. Tap a row to chart it.</p>
     <div class="boxw"><table class="mini"><thead><tr><th>Over</th><th>L5</th><th>L10</th><th>L15</th><th>Season</th><th>vs ${esc(opp||"opp")}</th><th>Best over</th><th>Best under</th></tr></thead><tbody>
     ${alts.map(ln=>{const ov=priceAt(ln,"over"),un=priceAt(ln,"under");const cell=gs=>{const h=hrAt(gs,ln);return`<td><span class="hr ${hrCls(h.r)}">${h.t}</span></td>`};
@@ -1204,7 +1258,8 @@ window.addEventListener("hashchange",renderRoute);
 function setMLine(v){const id=location.hash.startsWith("#player-")?location.hash.slice(8):null;if(!id||isNaN(v))return;mLines[id+"|"+mStat]=v;renderRoute()}
 document.addEventListener("click",e=>{                // alt-line table rows
   if(e.target.closest(".pc,button"))return;const r=e.target.closest("tr[data-mline]");if(r)setMLine(+r.dataset.mline)});
-document.addEventListener("change",e=>{if(e.target.dataset?.mlinesel!==undefined){setMLine(+e.target.value);$("#mLineSel")?.focus()}});
+document.addEventListener("change",e=>{if(e.target.dataset?.mbook!==undefined){mBook=e.target.value;renderRoute();return}
+  if(e.target.dataset?.mlinesel!==undefined){setMLine(+e.target.value);$("#mLineSel")?.focus()}});
 document.addEventListener("click",e=>{
   if(e.target.closest(".add,.pc,input,select,label"))return; // buttons and inputs inside a card/row keep their own action
   const t=e.target.closest("[data-player],[data-game]");if(!t)return;
@@ -1247,6 +1302,12 @@ document.addEventListener("click",e=>{
   if(t.id==="mback"){history.back();return}
   if(t.dataset.mstat){mStat=t.dataset.mstat;renderRoute();return}
   if(t.dataset.mh2h!==undefined){mH2H=!mH2H;renderRoute();return}
+  if(t.dataset.mside){mSide=t.dataset.mside;renderRoute();return}
+  if(t.dataset.malt){mStat=t.dataset.malt;renderRoute();const sel=$("#mLineSel");if(sel){sel.focus();try{sel.showPicker&&sel.showPicker()}catch(_){}}return}
+  if(t.dataset.mscroll!==undefined){const sc=$("#statScroll");if(sc)sc.scrollBy({left:Math.max(160,sc.clientWidth*.7),behavior:"smooth"});return}
+  if(t.dataset.mpick!==undefined){const id=location.hash.slice(8),p=D.players.find(x=>x.id===id);if(!p)return;
+    const line=mLines[p.id+"|"+mStat]??lineFor(p,mStat),k=propKey(p,mStat,mSide,line),h=hits(p,mStat,line,10,mSide);
+    toggleKey(k,{key:k,label:`${p.name} ${mSide==="under"?"Under":"Over"} ${line} ${SL[mStat]}`,sub:`${p.team} · not posted, enter your odds`,odds:"-110",game:gameOf(p.team)?.id,prob:h.n?(h.h+1)/(h.n+2):null});return}
   if(t.dataset.mline){setMLine(+t.dataset.mline);return}
   if(t.dataset.mstep){const sel=$("#mLineSel");if(sel){const i=Math.min(sel.options.length-1,Math.max(0,sel.selectedIndex+ +t.dataset.mstep));setMLine(+sel.options[i].value)}return}
   if(t.id==="dockTog"){openRoute("parlay");return}
