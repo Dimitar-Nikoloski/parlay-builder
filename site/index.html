@@ -359,7 +359,21 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 .app .mpanel{max-width:none;min-height:100%;border:0;border-radius:0;animation:sheetIn .22s cubic-bezier(.2,.8,.2,1)}
 .app .mbar{top:0;border-radius:0;padding-top:calc(10px + env(safe-area-inset-top,0px))}
 .app .gsr{position:fixed;left:10px;right:10px;top:auto;max-height:60vh}
-.qpphone{display:none}
+.qp{display:none!important}
+/* desktop: the same panel as one row in the header; Target odds opens as a popover over the page */
+@media (min-width:701px){
+  .qpphone{padding-block:0 10px}
+  .qpphone .qpk{flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px 14px;position:relative}
+  .qpphone .qpgrid{flex:1 1 560px;grid-template-columns:repeat(4,minmax(0,1fr))}
+  .qpphone .qpb{min-height:44px;flex-direction:row;align-items:baseline;gap:8px;padding:8px 12px}
+  .qpphone .qpb b{font-size:15px;white-space:nowrap}
+  .qpphone .qpb small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qpphone .qpodds{position:absolute;right:0;top:calc(100% + 6px);width:min(460px,100%);z-index:30;background:var(--surface);
+    box-shadow:0 14px 34px color-mix(in srgb,var(--fg) 22%,transparent)}
+  .qpphone .qpsrc{flex:none}
+  .qpphone .qpmsg{flex-basis:100%}
+  .qpphone .qpmsg:empty{display:none}
+}
 .qpk{display:flex;flex-direction:column;gap:10px}
 .qpgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .qpb{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;min-height:56px;padding:9px 12px;border-radius:var(--r);
@@ -944,6 +958,9 @@ document.addEventListener("input",e=>{const S=e.target.dataset?.qpv;if(!S)return
   const go=e.target.closest(".qpk")?.querySelector(".qpgo");if(go)go.textContent=qpGoText(S);
   e.target.closest(".qpk")?.querySelectorAll("[data-qpset]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.qpset.split("|")[1]===qpUI.sign[S]+v))});
 document.addEventListener("keydown",e=>{const S=e.target.dataset?.qpv;if(S&&e.key==="Enter"){e.preventDefault();e.target.blur();runOddsPick(S)}});
+document.addEventListener("click",e=>{   // desktop: clicking elsewhere closes the Target odds popover
+  if(qpUI.open&&innerWidth>700&&!e.target.closest("#qpPhone")&&!e.target.closest("#modal")){qpUI.open=false;try{localStorage.setItem("pb-qpopen","0")}catch(_){}renderQP()}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&qpUI.open&&innerWidth>700&&$("#modal").hidden){qpUI.open=false;renderQP()}});
 document.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;
   if(t.dataset.qpopen!==undefined){qpUI.open=!qpUI.open;try{localStorage.setItem("pb-qpopen",qpUI.open?"1":"0")}catch(_){}renderQP();return}
   if(t.dataset.qpset){const[S,v]=t.dataset.qpset.split("|");qpUI.sign[S]=v[0]==="-"?"-":"+";qpUI.odds[S]=v.replace(/[^0-9]/g,"");renderQP();return}
