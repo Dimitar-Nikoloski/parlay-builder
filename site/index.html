@@ -466,6 +466,8 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 .bb-opt:hover,.bb-opt:focus{background:var(--surface-2);outline:none}
 .bb-opt.sel{background:color-mix(in srgb,var(--accent) 16%,transparent)}
 @media (max-width:700px){.bb-dd{flex:1 1 40%}.bb-ddbtn{width:100%;justify-content:center}.bb-menu{width:min(300px,calc(100vw - 40px));right:0;left:auto}}
+.tlink{display:inline-flex;align-items:center;gap:5px;background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;border-bottom:1px dashed transparent}
+.tlink:hover{color:var(--accent);border-bottom-color:var(--accent)}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -1125,8 +1127,8 @@ function playerView(p){
   const mk=D.markets.filter(m=>m.pid===p.id).sort((a,b)=>STATS.findIndex(x=>x[0]===a.stat)-STATS.findIndex(x=>x[0]===b.stat)||a.line-b.line||(a.side>b.side?1:-1));
   const seasonA={gp:p.gp,min:p.min,pts:p.pts,reb:p.reb,ast:p.ast,tpm:p.tpm,stl:p.stl,blk:p.blk,tov:p.tov,fgp:p.fgp,tpp:p.tpp};
   return`<div class="hero">${head(p,96)}<div style="min-width:0"><div class="big" id="mtitle">${esc(p.name)}</div>
-    <div class="facts"><span>${logo(p.team,18)} <b>${esc(D.teams[p.team]?.name||p.team)}</b></span><span>${esc(p.pos||"")}</span>${p.age?`<span>Age <b>${p.age}</b></span>`:""}${p.debut?`<span>In NBA since <b>${p.debut}</b></span>`:""}
-    ${o?`<span>${o.g.state==="pre"?"Next game":o.g.state==="in"?"Playing now":"Last game"} <b>${esc(o.at)} ${logo(opp,16)} ${esc(opp)}</b> · ${o.g.state==="pre"?fmtTime(o.g.date):esc(gameStatus(o.g))} · ${esc(opp)} defense #${ot?.defRank??"–"} (allows ${f1(ot?.oppg)} PPG)</span>`:""}</div>
+    <div class="facts"><button class="tlink" data-team="${esc(p.team)}" title="Open team page">${logo(p.team,18)} <b>${esc(D.teams[p.team]?.name||p.team)}</b></button><span>${esc(p.pos||"")}</span>${p.age?`<span>Age <b>${p.age}</b></span>`:""}${p.debut?`<span>In NBA since <b>${p.debut}</b></span>`:""}
+    ${o?`<span>${o.g.state==="pre"?"Next game":o.g.state==="in"?"Playing now":"Last game"} <b>${esc(o.at)} <button class="tlink" data-team="${esc(opp)}" title="Open team page">${logo(opp,16)} ${esc(opp)}</button></b> · ${o.g.state==="pre"?fmtTime(o.g.date):esc(gameStatus(o.g))} · ${esc(opp)} defense #${ot?.defRank??"–"} (allows ${f1(ot?.oppg)} PPG)</span>`:""}</div>
     ${inj?`<div class="warnbox" style="margin-top:8px">${injPill(inj)} ${esc(inj.detail||"")}</div>`:""}</div></div>
   <section><h3>Hit rates</h3>
     <div class="statrow"><div class="statscroll" id="statScroll">${STATS.map(([k,l])=>{const nl=new Set((PROPIDX[p.id+"|"+k]||[]).map(m=>m.line)).size;
@@ -1289,8 +1291,8 @@ document.addEventListener("change",e=>{if(e.target.dataset?.mbook!==undefined){m
   if(e.target.dataset?.mlinesel!==undefined){setMLine(+e.target.value);$("#mLineSel")?.focus()}});
 document.addEventListener("click",e=>{
   if(e.target.closest(".add,.pc,input,select,label"))return; // buttons and inputs inside a card/row keep their own action
-  const t=e.target.closest("[data-player],[data-game]");if(!t)return;
-  openRoute(t.dataset.player?"player-"+t.dataset.player:"game-"+t.dataset.game);
+  const t=e.target.closest("[data-player],[data-game],[data-team]");if(!t)return;
+  openRoute(t.dataset.player?"player-"+t.dataset.player:t.dataset.team?"team-"+t.dataset.team:"game-"+t.dataset.game);
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#modal").hidden)closeModal()});
 $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal()});
