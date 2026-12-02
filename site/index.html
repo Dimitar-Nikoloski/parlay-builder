@@ -441,6 +441,17 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 .bb-hit b{font:800 22px/1.1 var(--display)}
 .bb-hit span{font:500 11px var(--mono);color:var(--muted)}
 .bb-hit.good b{color:var(--good)}.bb-hit.bad b{color:var(--bad)}
+.bb-hit.sim{border-color:color-mix(in srgb,var(--accent) 60%,var(--line))}
+.bb-hit.sim+.bb-hit{margin-left:0}
+.hitcell{white-space:nowrap}.hitcell .l10p{display:block;font-size:10px;margin-top:3px}
+.simhd{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px}
+.simgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px;margin:10px 0}
+.simc{border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:var(--surface);display:flex;flex-direction:column;gap:2px}
+.simc b{font:800 20px/1.15 var(--display)}
+.simc.edge-up b{color:var(--good)}.simc.edge-dn b{color:var(--bad)}
+.simhist{width:100%;height:auto;display:block}
+.simscore{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;margin:8px 0 4px}
+.simscore .tm{display:flex;align-items:center;gap:8px;font:800 26px var(--display)}
 @media (max-width:700px){
   .betbar{gap:8px}
   .bb-sel{flex:1 1 40%}.bb-sel select{width:100%;max-width:none}
@@ -663,6 +674,131 @@ function modelProb(m){ // hit-rate model for a prop market
   if(m.type!=="prop"||!m.pid)return null;const p=D.players.find(x=>x.id===m.pid);if(!p||!p.log)return null;
   const h=hits(p,m.stat,m.line,10,m.side);return h.n?(h.h+1)/(h.n+2):null}
 
+/* ---------- simulation engine (v1) ----------
+   Plays each upcoming game SIM_N times.
+   - Team scoring is anchored to the books' total and spread (team averages when there are no lines).
+   - Minutes come from recent games; minutes of players ruled out go to their teammates.
+   - Per-minute rates blend recent form with the season; the opponent's defense-vs-stat adjusts boards, assists, threes.
+   - Shared draws (pace, team shooting night, blowouts that bench starters) and shot sharing between teammates
+     make legs from one game move together, so parlay chances are counted per simulated game, not multiplied. */
+const SIM_N=5000,SIM_ST=["pts","reb","ast","tpm","stl","blk"];
+let SIMC={};
+function rngOf(seed){let a=0;for(const c of String(seed))a=(Math.imul(a^c.charCodeAt(0),2654435761)>>>0);
+  return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function mkNorm(r){let sp=null;return()=>{if(sp!=null){const v=sp;sp=null;return v}let u,v,s;do{u=r()*2-1;v=r()*2-1;s=u*u+v*v}while(!s||s>=1);const k=Math.sqrt(-2*Math.log(s)/s);sp=v*k;return u*k}}
+function gammaDraw(k,r,nz){if(k<1)return gammaDraw(k+1,r,nz)*Math.pow(r(),1/k);
+  const d=k-1/3,c=1/Math.sqrt(9*d);for(;;){let x,v;do{x=nz();v=1+c*x}while(v<=0);v=v*v*v;const u=r();
+    if(u<1-0.0331*x*x*x*x||Math.log(u)<0.5*x*x+d*(1-v+Math.log(v)))return d*v}}
+function poisDraw(l,r,nz){if(!(l>0))return 0;if(l>20)return Math.max(0,Math.round(l+Math.sqrt(l)*nz()));
+  const L=Math.exp(-l);let k=0,p=1;do{k++;p*=r()}while(p>L);return k-1}
+// count with mean mu and variance phi*mu (negative binomial as a gamma-Poisson mix)
+function nbDraw(mu,phi,r,nz){if(!(mu>0))return 0;if(phi<=1.05)return poisDraw(mu,r,nz);return poisDraw(gammaDraw(mu/(phi-1),r,nz)*(phi-1),r,nz)}
+const isOutInj=i=>i&&/out|doubtful|suspen/i.test(i.status||"");
+
+function simCtx(g){
+  const A=g.away.abbr,H=g.home.abbr,ta=D.teams[A]||{},th=D.teams[H]||{};
+  const tot=mainLine(g.id,"total"),spA=mainLine(g.id,"spread",A);
+  let total=tot?+tot.line:+(g.odds?.total)||null,margin=spA?+spA.line:(g.odds?.spreadHome!=null&&!isNaN(+g.odds.spreadHome)?-g.odds.spreadHome:null),src="the books' total and spread";
+  if(!total){total=((ta.ppg||114)+(th.oppg||114)+(th.ppg||114)+(ta.oppg||114))/2;src="team scoring averages"}
+  if(margin==null||isNaN(margin)){margin=(((th.ppg||0)-(th.oppg||0))-((ta.ppg||0)-(ta.oppg||0)))/2+2.5;if(src[0]!=="t")src+=" (spread from team averages)"}
+  return{A,H,total,margin,src,exp:{[H]:(total+margin)/2,[A]:(total-margin)/2}};
+}
+/* one team's rotation: expected minutes, per-minute rates and how streaky each stat is */
+function simTeam(team,opp,ctx){
+  const dv=D.teams[opp]?.dvp||{};
+  const roster=D.players.filter(p=>p.team===team&&p.log&&p.log.length);
+  const dates=[...new Set(roster.flatMap(p=>p.log.slice(0,12).map(g=>g.d)))].sort().reverse().slice(0,10);
+  const playedIn=(p,ds)=>ds.length?ds.filter(d=>p.log.some(g=>g.d===d&&g.min>0)).length/ds.length:0;
+  const ps=[];let freed=0;
+  for(const p of roster){
+    const L=p.log.filter(g=>g.min>0).slice(0,20);if(L.length<3)continue;
+    let ws=0,mw=0;L.slice(0,10).forEach((g,i)=>{const w=Math.pow(.85,i);ws+=w;mw+=w*g.min});
+    let mins=0.75*mw/ws+0.25*(+p.min||mw/ws);
+    const inj=injOf(p.name);
+    if(isOutInj(inj)){ // only minutes he'd actually been playing lately are "freed"
+      freed+=mins*playedIn(p,dates.slice(0,5));continue}
+    // how often he gets into games: deep bench guys sit some nights; anyone who played the last 3 is a regular
+    let avail=playedIn(p,dates);if(playedIn(p,dates.slice(0,3))===1)avail=1;
+    if(inj)avail*=0.9;
+    if(mins<6||avail<.3)continue;
+    const rate={},phi={},w=L.map((g,i)=>Math.pow(.93,i));
+    for(const s of SIM_ST){let a=0,b=0;L.forEach((g,i)=>{a+=w[i]*g[s];b+=w[i]*g.min});
+      const rec=b?a/b:0,sea=+p.min?(+p[s]||0)/p.min:rec;rate[s]=0.65*rec+0.35*sea;
+      let v=0,m=0;L.forEach(g=>{const e=rate[s]*g.min;v+=(g[s]-e)**2;m+=e});
+      phi[s]=Math.min(s==="pts"?6:3.5,Math.max(s==="pts"?1.6:1,m>0?v/m:1))}
+    ps.push({p,mins,avail,rate,phi,inj});
+  }
+  if(freed>0){const tot=ps.reduce((t,q)=>t+q.mins*q.avail,0);for(const q of ps)q.mins=Math.min(40,q.mins+0.8*freed*q.mins/tot)}
+  let sm=ps.reduce((t,q)=>t+q.mins*q.avail,0);if(sm>240)for(const q of ps)q.mins*=240/sm;sm=Math.min(240,sm);
+  const cover=sm/240,target=ctx.exp[team]*cover,S=ps.reduce((t,q)=>t+q.rate.pts*q.mins*q.avail,0);
+  const k=S>0?Math.max(.85,Math.min(1.18,target/S)):1;
+  for(const q of ps){q.rate.pts*=k;q.rate.tpm*=Math.sqrt(k)*(dv.tpm||1);q.rate.ast*=Math.sqrt(k)*(dv.ast||1);
+    q.rate.reb*=dv.reb||1;q.rate.stl*=dv.stl||1;q.rate.blk*=dv.blk||1}
+  return{ps,cover,k,freed};
+}
+function simGame(g){
+  if(!g)return null;if(g.id in SIMC)return SIMC[g.id];
+  if(g.state!=="pre")return SIMC[g.id]=null;
+  const ctx=simCtx(g),r=rngOf(g.id+"|"+D.generated),nz=mkNorm(r),N=SIM_N,TT=[ctx.A,ctx.H];
+  const T={[ctx.A]:simTeam(ctx.A,ctx.H,ctx),[ctx.H]:simTeam(ctx.H,ctx.A,ctx)};
+  const S={ctx,N,T,pl:{},score:{[ctx.A]:new Int16Array(N),[ctx.H]:new Int16Array(N)},cache:{}};
+  for(const t of TT)for(const q of T[t].ps)S.pl[q.p.id]={q,team:t,min:new Float32Array(N),...Object.fromEntries(SIM_ST.map(s=>[s,new Int16Array(N)]))};
+  for(let i=0;i<N;i++){
+    const pace=1+0.055*nz(),sh={[ctx.A]:1+0.035*nz(),[ctx.H]:1+0.035*nz()};
+    const latM=ctx.exp[ctx.H]*pace*sh[ctx.H]-ctx.exp[ctx.A]*pace*sh[ctx.A]+6*nz(),blow=Math.max(0,Math.abs(latM)-12);
+    for(const t of TT){let sumX=0,sumMu=0,mt=0,mExp=0;const tm=T[t],ms=[],oth=[];
+      for(const q of tm.ps){mExp+=q.mins*q.avail;
+        if(q.avail<1&&r()>q.avail){ms.push(0);continue}   // didn't get in tonight
+        let m=q.mins*(1+0.1*nz());
+        if(blow)m*=q.mins>=28?1-Math.min(.3,blow*.012):q.mins<20?1+Math.min(.5,blow*.025):1;
+        if(r()<0.015)m*=0.2+0.5*r();               // early exit: injury or foul trouble
+        m=Math.max(0,m);ms.push(m);mt+=m}
+      const mf=mt>0?mExp/mt:1;                      // a team only has 240 minutes: blowouts and exits move minutes, not add them
+      tm.ps.forEach((q,j)=>{const o=S.pl[q.p.id],m=Math.min(46,ms[j]*mf);o.min[i]=m;
+        for(const s of SIM_ST){if(s==="pts")continue;let mu=q.rate[s]*m*pace;if(s==="ast"||s==="tpm")mu*=sh[t];o[s][i]=nbDraw(mu,q.phi[s],r,nz)}
+        // points = threes + everything else, so a big shooting night shows up in both
+        const mu=Math.max(0,q.rate.pts-3*q.rate.tpm)*m*pace*sh[t],x=nbDraw(mu,q.phi.pts,r,nz);oth.push(x);sumX+=x;sumMu+=mu});
+      // teammates share shots: a team-wide hot or cold draw gets pulled back, so one guy's big night eats into the others'
+      tm.ps.forEach((q,j)=>{const o=S.pl[q.p.id];sumX+=3*o.tpm[i];sumMu+=3*q.rate.tpm*o.min[i]*pace*sh[t]});
+      const f=sumX>0?1.007*Math.pow(sumMu/sumX,0.6):1;let tot=0; // 1.007 undoes the small drag this pull-back adds on average
+      tm.ps.forEach((q,j)=>{const o=S.pl[q.p.id];o.pts[i]=Math.max(3*o.tpm[i],Math.round((3*o.tpm[i]+oth[j])*f));tot+=o.pts[i]});
+      S.score[t][i]=Math.max(60,Math.round(tot+ctx.exp[t]*(1-tm.cover)*pace*sh[t]+2*nz()));
+    }
+  }
+  return SIMC[g.id]=S;
+}
+const simOfGameId=id=>simGame(D.games.find(g=>g.id===id));
+function simArr(o,s){if(o[s])return o[s];const N=o.pts.length,a=new Int16Array(N);
+  for(let i=0;i<N;i++)a[i]=(s.includes("p")||s==="pra"?o.pts[i]:0)+(s==="pra"||s==="pr"||s==="ra"?o.reb[i]:0)+(s==="pra"||s==="pa"||s==="ra"?o.ast[i]:0);
+  return o[s]=a}
+/* a function i => did this bet win in simulated game i (null if the sim can't judge it) */
+function simHitFn(S,m){
+  if(!S||!m)return null;
+  if(m.type==="prop"){const o=S.pl[m.pid];if(!o)return null;const a=simArr(o,m.stat),ln=+m.line;return m.side==="under"?i=>a[i]<ln:i=>a[i]>ln}
+  const me=S.score[m.team],them=m.team&&S.score[m.team===S.ctx.A?S.ctx.H:S.ctx.A];
+  if(m.type==="ml"&&me)return i=>me[i]>them[i]||(me[i]===them[i]&&(i&1));
+  if(m.type==="spread"&&me)return i=>me[i]+(+m.line)>them[i];
+  if(m.type==="total"){const a=S.score[S.ctx.A],h=S.score[S.ctx.H],ln=+m.line;return m.side==="under"?i=>a[i]+h[i]<ln:i=>a[i]+h[i]>ln}
+  return null;
+}
+function simProb(m){if(!m)return null;const S=simOfGameId(m.game);if(!S)return null;
+  if(m.key&&m.key in S.cache)return S.cache[m.key];
+  const f=simHitFn(S,m);let c=0;if(f)for(let i=0;i<S.N;i++)if(f(i))c++;
+  const p=f?c/S.N:null;if(m.key)S.cache[m.key]=p;return p}
+/* chance every leg hits: legs in one game are counted together, separate games multiply */
+function simJoint(ms){const byG={};for(const m of ms){if(!m)return null;(byG[m.game]=byG[m.game]||[]).push(m)}
+  let p=1;for(const [gid,list] of Object.entries(byG)){const S=simOfGameId(gid);if(!S)return null;
+    const fs=list.map(m=>simHitFn(S,m));if(fs.some(f=>!f))return null;let c=0;
+    for(let i=0;i<S.N;i++){let ok=true;for(const f of fs)if(!f(i)){ok=false;break}if(ok)c++}p*=c/S.N}
+  return p}
+/* a player's simulated stat line for his next game */
+function simPlayer(p){const g=gameOf(p.team);if(!g||g.state!=="pre")return null;const S=simGame(g);const o=S&&S.pl[p.id];return o?{S,o,g}:null}
+function simDist(o,s){const a=Array.from(simArr(o,s)).sort((x,y)=>x-y),n=a.length,q=f=>a[Math.min(n-1,Math.floor(f*n))];
+  return{mean:a.reduce((t,x)=>t+x,0)/n,p10:q(.1),p25:q(.25),med:q(.5),p75:q(.75),p90:q(.9)}}
+function simLineProb(o,s,side,line){const a=simArr(o,s);let c=0;for(let i=0;i<a.length;i++)if(side==="under"?a[i]<line:a[i]>line)c++;return c/a.length}
+const pct1=p=>p==null?"–":p<0.001?"<0.1%":(p*100).toFixed(1)+"%";
+const fairAm=p=>p==null||p<=0||p>=1?"–":p>=.5?"-"+Math.round(100*p/(1-p)):"+"+Math.round(100*(1-p)/p);
+
 function spark(p,s,line,side){
   const L=(p.log||[]).slice(0,10).reverse();if(!L.length)return"";
   const vs=L.map(g=>val(g,s)),mx=Math.max(line*1.6,...vs,1),W=120,H=28,bw=W/10-2;
@@ -686,7 +822,7 @@ function legSnap(m){return{key:m.key,label:m.label,sub:m.sub,game:m.game,slate:D
 function legInfo(l){
   const m=MK[l.key];
   const tip=gid=>{const g=D.games.find(x=>x.id===gid);return g?" · "+fmtTime(g.date):""};
-  if(m)return{label:m.label,sub:(m.sub||"")+tip(m.game),prices:m.prices,game:m.game,prob:modelProb(m),manual:false,pid:m.pid};
+  if(m)return{label:m.label,sub:(m.sub||"")+tip(m.game),prices:m.prices,game:m.game,prob:modelProb(m),sim:simProb(m),manual:false,pid:m.pid,m};
   if(l.odds==null)return{label:l.label||"Leg no longer listed",sub:(l.sub?l.sub+" · ":"")+"game started or finished",prices:{},game:null,prob:null,manual:false,expired:true};
   return{label:l.label,sub:(l.sub||"")+tip(l.game),prices:{},game:l.game,prob:l.prob??null,manual:true,odds:l.odds};
 }
@@ -830,7 +966,10 @@ function priceParlay(pl){
     const b=best({prices:l.prices});if(b)mix*=amToDec(l.prices[b]);else mixOk=false}
   const probs=legs.map(l=>l.prob);const model=legs.length&&probs.every(x=>x!=null)?probs.reduce((a,b)=>a*b,1):null;
   const games={};pl.legs.forEach((l,i)=>{const g=legs[i].game;if(g)games[g]=(games[g]||0)+1});
-  return{legs,per,bestS,mix:mixOk?mix:null,model,stake,sgp:Object.values(games).some(c=>c>1),manualOk};
+  // simulated: legs from one game counted together in the same simulated games (catches correlation)
+  const simJ=legs.length&&legs.every(l=>l.m)?simJoint(legs.map(l=>l.m)):null;
+  const simInd=legs.length&&legs.every(l=>l.sim!=null)?legs.reduce((a,l)=>a*l.sim,1):null;
+  return{legs,per,bestS,mix:mixOk?mix:null,model,simJ,simInd,stake,sgp:Object.values(games).some(c=>c>1),manualOk};
 }
 function renderSlip(){
   $("#legCount").textContent=parlays.reduce((t,p)=>t+p.legs.length,0);
@@ -840,7 +979,7 @@ function renderSlip(){
   $("#cmp").innerHTML=parlays.length>1?parlays.map((p,i)=>{const r=pr[i],b=r.bestS;
     return`<div class="cmpc"><span class="lbl">${esc(p.name)} · ${p.legs.length} legs</span><span class="tot ${b?"best":""}">${b?decToAm(r.per[b].dec):"–"}</span>
     <span class="pm">${b?`Best at ${esc(srcName(b))} · $${(r.stake*r.per[b].dec).toFixed(2)} payout`:"No single source has every leg"}</span>
-    <span class="pm">${r.model!=null?`Model hit chance ${(r.model*100).toFixed(1)}%`:""}</span></div>`}).join(""):"";
+    <span class="pm">${r.simJ!=null?`Sim hit chance ${pct1(r.simJ)}`:r.model!=null?`L10 hit chance ${pct1(r.model)}`:""}</span></div>`}).join(""):"";
   $("#plist").innerHTML=parlays.map((p,i)=>parlayCard(p,i,pr[i],"")).join("");
 }
 function parlayCard(p,i,r,pref){
@@ -850,16 +989,17 @@ function parlayCard(p,i,r,pref){
     if(!p.legs.length)return`<div class="pcard ${i===active?"active":""}">${top}<div class="empty">No legs yet. Tap any price or + on the Slate, Odds screen, Prop lab or a player page, or use Quick pick.</div></div>`;
     const rows=r.legs.map((l,j)=>{const b=l.manual?null:best({prices:l.prices}),lp=l.pid&&D.players.find(x=>x.id===l.pid);
       return`<tr><td>${lp?`<button class="plink" data-player="${esc(lp.id)}">${head(lp,30)}<span><span class="t pn">${esc(l.label)}</span><br><span class="d">${esc(l.sub||"")}</span></span></button>`:`<div class="t">${esc(l.label)}</div><div class="d">${esc(l.sub||"")}</div>`}</td>
-      <td>${l.prob!=null?`<span class="hr ${hrCls(l.prob)}" title="Chance to hit, from recent games">${Math.round(l.prob*100)}%</span>`:'<span class="na">–</span>'}</td>
+      <td class="hitcell">${l.sim!=null?`<span class="hr ${hrCls(l.sim)}" title="Simulated: share of 5,000 simulated games where this leg hit">Sim ${Math.round(l.sim*100)}%</span>`:""}${l.prob!=null?`<span class="${l.sim!=null?"pm l10p":"hr "+hrCls(l.prob)}" title="From his last 10 games">${l.sim!=null?"L10 ":""}${Math.round(l.prob*100)}%</span>`:l.sim==null?'<span class="na">–</span>':""}</td>
       ${SRC.map(s=>l.manual?`<td data-s="${s==="dk"?"Your odds":srcShort[s]}" class="${s==="dk"?"":"mhide"}">${s==="dk"?`<input class="manual" type="text" id="${pref}man-${i}-${j}" data-man="${i}|${j}" value="${esc(l.odds||"")}" aria-label="Your odds">`:'<span class="na">–</span>'}</td>`
         :`<td data-s="${srcShort[s]}" class="cell ${b===s&&Object.keys(l.prices).length>1?"best":""} ${l.prices[s]==null?"mhide":""}">${l.prices[s]!=null?fmtAm(l.prices[s]):'<span class="na">–</span>'}</td>`).join("")}
       <td><button class="x" data-rm="${i}|${j}" aria-label="Remove leg">×</button></td></tr>`}).join("");
-    const foot=`<tr><td>Parlay price<div class="d">$${r.stake} stake</div></td><td>${r.model!=null?`<span class="hr ${hrCls(r.model)}">${(r.model*100).toFixed(1)}%</span>`:""}</td>${SRC.map(s=>{const x=r.per[s];
+    const foot=`<tr><td>Parlay price<div class="d">$${r.stake} stake</div></td><td class="hitcell">${r.simJ!=null?`<span class="hr ${hrCls(r.simJ)}" title="Simulated chance every leg hits">Sim ${pct1(r.simJ)}</span>`:""}${r.model!=null?`<span class="${r.simJ!=null?"pm l10p":"hr "+hrCls(r.model)}">${r.simJ!=null?"L10 ":""}${pct1(r.model)}</span>`:""}</td>${SRC.map(s=>{const x=r.per[s];
       return`<td data-s="${srcShort[s]}" class="${x.dec?"":"mhide"}">${x.dec?`<div class="tot ${r.bestS===s?"best":""}">${decToAm(x.dec)}</div><div class="pay">$${(r.stake*x.dec).toFixed(2)}</div>`:`<span class="pm">${x.miss} leg${x.miss===1?"":"s"} not offered</span>`}</td>`}).join("")}<td></td></tr>`;
     return`<div class="pcard ${i===active?"active":""}">${top}<div style="overflow-x:auto"><table class="ptable"><thead><tr><th>Leg</th><th>Hit chance</th>${SRC.map(s=>`<th>${esc(srcName(s))}</th>`).join("")}<th></th></tr></thead>
       <tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>
       <div class="pfoot"><span>Best price per leg, mixed across sources: <b class="num">${r.mix?decToAm(r.mix):"–"}</b></span>
-      <span>Chance all legs hit: <b class="num">${r.model!=null?(r.model*100).toFixed(1)+"%":"–"}</b>${r.model!=null&&r.bestS?` vs ${(100/r.per[r.bestS].dec).toFixed(1)}% the price implies`:""}</span>
+      <span>Chance all legs hit: ${r.simJ!=null?`<b class="num">${pct1(r.simJ)}</b> simulated${r.model!=null?` · ${pct1(r.model)} from last-10 hit rates`:""}`:`<b class="num">${r.model!=null?pct1(r.model):"–"}</b>`}${(r.simJ??r.model)!=null&&r.bestS?` · the price implies ${(100/r.per[r.bestS].dec).toFixed(1)}%`:""}</span>
+      ${r.sgp&&r.simJ!=null&&r.simInd!=null&&Math.abs(r.simJ-r.simInd)>=0.001?`<span class="pm">Same-game legs move together: ${pct1(r.simJ)} counted in the same simulated games vs ${pct1(r.simInd)} if they were unrelated.</span>`:""}
       ${p.asked&&p.legs.length<p.asked?`<span class="warnbox">Only ${p.legs.length} of ${p.asked} legs qualified at ${esc(p.src==="any"?"any source":srcName(p.src))}.</span>`:""}
       ${p.target!=null?`<span class="${p.hitTarget?"pill p-good":"warnbox"}">Target ${p.target>0?"+":""}${p.target} (±99): built at ${esc(p.got)}${p.hitTarget?"":", the closest the qualifying legs allowed"}</span>`:""}
       ${r.sgp?'<span class="warnbox">Same-game legs: books reprice these as a same-game parlay, usually shorter than shown.</span>':""}
@@ -906,7 +1046,8 @@ function qpCandidates(src,opt={}){
     if(dec>maxDec)continue;                           // longshots aren't "likely" (also drops stale exchange quotes)
     const market=srcs.reduce((t,s)=>t+1/amToDec(m.prices[s]),0)/srcs.length; // avg implied chance across sources
     if(market<minMarket)continue;
-    cands.push({m,p,dec,score:(model+market)/2+0.01*(srcs.length-1)});
+    const sim=simProb(m);                             // simulated chance, when the game can be simulated
+    cands.push({m,p,dec,sim,score:(sim!=null?0.45*sim+0.2*model+0.35*market:(model+market)/2)+0.01*(srcs.length-1)});
   }
   return cands.sort((a,b)=>b.score-a.score);
 }
@@ -939,7 +1080,7 @@ function quickLotto(){
   const src=qpSrc,N=5;let legs=[];
   for(const [lo,hi] of [[2.5,3.6],[2.2,4.0],[2.0,4.5]]){
     const cands=qpCandidates(src,{minDec:lo,maxDec:hi,minMarket:0})
-      .map(c=>{const h=hits(c.p,c.m.stat,c.m.line,15,c.m.side),model=(h.h+1)/(h.n+2);
+      .map(c=>{const h=hits(c.p,c.m.stat,c.m.line,15,c.m.side),l15=(h.h+1)/(h.n+2),model=c.sim!=null?(c.sim+l15)/2:l15;
         return{...c,score:model+0.3*(model-1/c.dec)}})   // how often he clears it, plus a bit of credit for beating the price
       .sort((a,b)=>b.score-a.score);
     legs=pickLegs(cands,()=>true,l=>l.length>=N);
@@ -992,7 +1133,7 @@ function quickPickOdds(raw,rawLegs){
       .map(c=>({...c,score:c.score-(c.m.stat==="tpm"?0.15:0)}))  // 3-pointers are streaky: push them back
       .sort((a,b)=>b.score-a.score);
   }
-  const chance=l=>l.reduce((x,c)=>x*(modelProb(c.m)??0.5),1);  // same hit chance the builder shows
+  const chance=l=>l.reduce((x,c)=>x*(c.sim??modelProb(c.m)??0.5),1);  // same hit chance the builder shows
   let cands,legs,note="",chose="";
   if(typedLegs){cands=candsFor(n);legs=pickExact(cands,n,lo,hi)}
   else{
@@ -1106,10 +1247,51 @@ function bigChart(gs,s,line,side="over"){
   return o+"</svg>";
 }
 
+/* Simulation block on a player page: projection, range, fair odds, edge and a histogram of every simulated result */
+function simSection(p,line,side,priceAm){
+  const sp=simPlayer(p);if(!sp)return"";
+  const{S,o}=sp,s=mStat,d=simDist(o,s),pr=simLineProb(o,s,side,line),C=S.ctx;
+  const mins=o.min.reduce((t,x)=>t+x,0)/S.N,opp=o.team===C.A?C.H:C.A;
+  const imp=priceAm!=null?1/amToDec(priceAm):null,edge=imp!=null?pr-imp:null;
+  const a=simArr(o,s),cnt=[];let mxv=0;for(let i=0;i<a.length;i++){const v=a[i];cnt[v]=(cnt[v]||0)+1;if(v>mxv)mxv=v}
+  let cum=0,hi=mxv;for(let v=0;v<=mxv;v++){cum+=cnt[v]||0;if(cum>=a.length*.995){hi=v;break}}
+  hi=Math.max(hi,Math.ceil(line)+1,4);
+  const W=640,Hh=150,B=22,bw=W/(hi+1),top=Math.max(1,...cnt.slice(0,hi+1).map(x=>x||0)),step=hi>40?10:hi>20?5:hi>10?2:1;
+  let svg=`<svg class="simhist" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Spread of simulated ${SL[s]} results">`;
+  for(let v=0;v<=hi;v++){const c=cnt[v]||0,h=c/top*(Hh-B-16),ok=side==="under"?v<line:v>line;
+    svg+=`<rect x="${v*bw+1}" y="${Hh-B-h}" width="${Math.max(1,bw-2)}" height="${h}" rx="1.5" fill="var(${ok?"--accent":"--bar-under"})"><title>${v} ${SL[s]}: ${(c/S.N*100).toFixed(1)}% of games</title></rect>`;
+    if(v%step===0)svg+=`<text x="${v*bw+bw/2}" y="${Hh-6}" text-anchor="middle" font-size="10" fill="var(--muted)">${v}</text>`}
+  const lx=(line+.5)*bw;
+  svg+=`<line x1="${lx}" x2="${lx}" y1="4" y2="${Hh-B}" stroke="var(--fg)" stroke-dasharray="4 3" opacity=".7"/><text x="${Math.min(W-4,lx+4)}" y="12" font-size="10" fill="var(--fg)" text-anchor="${lx>W-80?"end":"start"}">Line ${line}</text></svg>`;
+  const card=(l,v,sub,cls="")=>`<div class="simc ${cls}"><span class="lbl">${l}</span><b class="num">${v}</b>${sub?`<span class="pm">${sub}</span>`:""}</div>`;
+  return`<section><div class="simhd"><h3>Simulation · ${SL[s]}</h3><span class="pm">${S.N.toLocaleString()} simulated games ${o.team===C.A?"@":"vs"} ${esc(opp)}</span></div>
+    <div class="simgrid">${card("Projection",f1(d.mean),`median ${d.med}`)}${card("Middle half",`${d.p25}–${d.p75}`,`8 in 10 games: ${d.p10}–${d.p90}`)}
+    ${card(`${side==="under"?"Under":"Over"} ${line}`,`${Math.round(pr*100)}%`,`fair price ${fairAm(pr)}`,pr>=.6?"edge-up":pr<.4?"edge-dn":"")}
+    ${edge!=null?card("Edge vs best price",`${edge>0?"+":""}${(edge*100).toFixed(1)}%`,`price ${fmtAm(priceAm)} implies ${Math.round(imp*100)}%`,edge>=.03?"edge-up":edge<=-.03?"edge-dn":""):""}
+    ${card("Minutes",f1(mins),o.q.avail<1?`plays in ${Math.round(o.q.avail*100)}% of sims`:"projected")}</div>
+    ${svg}
+    <p class="pm" style="margin:6px 0 0">Built from ${esc(C.src)} (${esc(C.A)} ${f1(C.exp[C.A])} – ${esc(C.H)} ${f1(C.exp[C.H])}), his minutes and per-minute production over the last 20 games blended with the season, and ${esc(opp)}'s defense against ${SL[s]==="3PM"?"threes":"this stat"}${S.T[o.team].freed>0?". Minutes of teammates ruled out are shared among the rotation":""}. A model, not a promise: an edge of a few points is within its error.</p></section>`;
+}
+function gameSimSection(g){
+  const S=simGame(g);if(!S)return"";const{A,H}=S.ctx,N=S.N,sa=S.score[A],sh=S.score[H];
+  const spA=mainLine(g.id,"spread",A),tot=mainLine(g.id,"total");let ta=0,th=0,hw=0,cov=0,ov=0;
+  for(let i=0;i<N;i++){ta+=sa[i];th+=sh[i];if(sh[i]>sa[i]||(sh[i]===sa[i]&&(i&1)))hw++;if(spA&&sa[i]+(+spA.line)>sh[i])cov++;if(tot&&sa[i]+sh[i]>+tot.line)ov++}
+  const box=t=>{const rows=S.T[t].ps.map(q=>{const o=S.pl[q.p.id],mean=k=>{const x=o[k];let s=0;for(let i=0;i<N;i++)s+=x[i];return s/N};return{q,min:mean("min"),pts:mean("pts"),reb:mean("reb"),ast:mean("ast"),tpm:mean("tpm")}}).sort((a,b)=>b.min-a.min);
+    return`<div class="boxw"><table class="mini"><thead><tr><th>${logo(t,18)} ${esc(t)} projected</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr class="click" data-player="${esc(r.q.p.id)}"><td><span class="plink">${head(r.q.p,24)}<span class="pn">${esc(r.q.p.name)}</span></span>${r.q.inj?" "+injPill(r.q.inj):""}</td><td class="num">${f1(r.min)}</td><td class="num">${f1(r.pts)}</td><td class="num">${f1(r.reb)}</td><td class="num">${f1(r.ast)}</td><td class="num">${f1(r.tpm)}</td></tr>`).join("")}</tbody></table></div>`};
+  return`<section><div class="simhd"><h3>Simulation</h3><span class="pm">${N.toLocaleString()} simulated games · anchored to ${esc(S.ctx.src)}</span></div>
+    <div class="simscore"><span class="tm">${logo(A,28)} ${esc(A)} <span class="num">${f1(ta/N)}</span></span><span class="pm">projected</span><span class="tm"><span class="num">${f1(th/N)}</span> ${esc(H)} ${logo(H,28)}</span></div>
+    <div class="simgrid"><div class="simc"><span class="lbl">${esc(H)} wins</span><b class="num">${Math.round(hw/N*100)}%</b><span class="pm">${esc(A)} ${Math.round(100-hw/N*100)}%</span></div>
+    ${spA?`<div class="simc"><span class="lbl">${esc(spA.label)} covers</span><b class="num">${Math.round(cov/N*100)}%</b></div>`:""}
+    ${tot?`<div class="simc"><span class="lbl">Over ${tot.line}</span><b class="num">${Math.round(ov/N*100)}%</b><span class="pm">Under ${Math.round(100-ov/N*100)}%</span></div>`:""}</div>
+    <div class="cols2">${box(A)}${box(H)}</div></section>`;
+}
+
 function playerView(p){
   const o=oppOf(p.team),opp=o&&o.opp,ot=opp&&D.teams[opp],inj=injOf(p.name),log=p.log||[];
   const vsNow=opp?log.filter(g=>g.opp===opp):[],vsPrev=p.h2hPrev||[],h2h=[...vsNow,...vsPrev];
   const mainL=lineFor(p,mStat),line=mLines[p.id+"|"+mStat]??mainL;
+  const SPV=simPlayer(p),simAt=(s,sd,ln)=>{if(!SPV)return"";const x=simLineProb(SPV.o,s,sd,ln);return`<span class="hr ${hrCls(x)}" title="Simulated chance">${Math.round(x*100)}%</span>`};
   const side=mSide,hitG=(g,ln)=>side==="under"?val(g,mStat)<ln:val(g,mStat)>ln;
   const hrAt=(gs,ln)=>{if(!gs.length)return{t:"–",r:null};const h=gs.filter(g=>hitG(g,ln)).length;return{t:`${h}/${gs.length}`,r:h/gs.length}};
   const hr=gs=>hrAt(gs,line);
@@ -1136,6 +1318,7 @@ function playerView(p){
       <button class="spill h2hbtn" aria-pressed="${mH2H&&h2h.length>0}" data-mh2h ${h2h.length?"":"disabled title=\"No games against this team this season or last\""}>H2H${opp?" vs "+esc(opp):""}</button></div>
       <button class="srarrow" data-mscroll aria-label="More stats">›</button></div>
     ${(()=>{const ov=priceBar("over"),un=priceBar("under"),cur=side==="under"?un:ov,h=hrAt(log.slice(0,10),line);
+      const sp=simPlayer(p),sP=sp?simLineProb(sp.o,mStat,side,line):null;
       const picked=cur&&inActive(cur.m.key)||inActive(propKey(p,mStat,side,line));
       const pct=h.r==null?"–":Math.round(h.r*100)+"%";
       return`<div class="betbar">
@@ -1149,21 +1332,23 @@ function playerView(p){
       <button class="bb-side ${side==="over"?"on over":""}" data-mside="over" aria-pressed="${side==="over"}">O <b>${ov&&ov.am!=null?fmtAm(ov.am):"–"}</b>${ov&&ov.b&&mBook==="best"?`<small>${srcShort[ov.b]}</small>`:""}</button>
       <button class="bb-side ${side==="under"?"on under":""}" data-mside="under" aria-pressed="${side==="under"}">U <b>${un&&un.am!=null?fmtAm(un.am):"–"}</b>${un&&un.b&&mBook==="best"?`<small>${srcShort[un.b]}</small>`:""}</button>
       <button class="bb-pick ${picked?"on":""}" data-mpick>${picked?"✓ Picked":"<span aria-hidden=\"true\">◎</span> Pick"}</button>
+      ${sP!=null?`<div class="bb-hit sim ${sP>=.6?"good":sP<.4?"bad":""}" title="Share of 5,000 simulated games where this hit"><small>Sim</small><b>${Math.round(sP*100)}%</b> <span>fair ${fairAm(sP)}</span></div>`:""}
       <div class="bb-hit ${h.r==null?"":h.r>=.7?"good":h.r<.4?"bad":""}"><small>Hit rate</small><b>${pct}</b> <span>(${h.t})</span></div>
     </div>`})()}
     <p class="pm" style="margin:0 0 8px">${side==="under"?"Under":"Over"} ${line} ${SL[mStat]}${line===mainL&&bookLine(p,mStat)!=null?" · ★ main line the books are offering":posted.some(m=>m.line===line)?" · alt line":bookLine(p,mStat)==null&&line===mainL?" · no posted line, half a point under his season average":" · not posted, checking your own line"}. Hit rates below count games that went ${side==="under"?"under":"over"}.</p>
     <div class="hits">${cards.map(([l,gs])=>{const h=hr(gs),a=avgOf(gs);return`<div class="hitc"><span class="lbl">${esc(l)}</span><span class="v ${h.r==null?"":h.r>=.7?"delta-up":h.r<.4?"delta-dn":""}">${h.t}</span><span class="pm">avg ${a?f1(gs.reduce((t,g)=>t+val(g,mStat),0)/gs.length):"–"}</span></div>`}).join("")}</div></section>
+  ${simSection(p,line,side,(()=>{const m=MK[propKey(p,mStat,side,line)],b=m&&best(m);return b?m.prices[b]:null})())}
   <section>${mH2H&&h2h.length?`<div class="charthd"><span><b>H2H vs ${logo(opp,16)} ${esc(opp)}</b> · this season and last</span><span class="pm"><b class="num">${hr(h2h).t}</b> ${side} ${line} · avg <b class="num">${f1(h2h.reduce((t,g)=>t+val(g,mStat),0)/h2h.length)}</b> ${SL[mStat]}</span></div>${bigChart(h2h.slice(0,15),mStat,line,side)}`
     :log.length?`<div class="charthd"><span><b>Last ${Math.min(15,log.length)} games</b></span></div>${bigChart(log.slice(0,15),mStat,line,side)}`:'<p class="pm">No game log this season.</p>'}</section>
   ${log.length&&alts.length>1?`<section><h3>Alt lines · ${SL[mStat]}</h3><p class="pm" style="margin:4px 0 8px">How often he went over each line. Tap a row to chart it.</p>
-    <div class="boxw"><table class="mini"><thead><tr><th>Over</th><th>L5</th><th>L10</th><th>L15</th><th>Season</th><th>vs ${esc(opp||"opp")}</th><th>Best over</th><th>Best under</th></tr></thead><tbody>
+    <div class="boxw"><table class="mini"><thead><tr><th>Over</th>${SPV?"<th>Sim</th>":""}<th>L5</th><th>L10</th><th>L15</th><th>Season</th><th>vs ${esc(opp||"opp")}</th><th>Best over</th><th>Best under</th></tr></thead><tbody>
     ${alts.map(ln=>{const ov=priceAt(ln,"over"),un=priceAt(ln,"under");const cell=gs=>{const h=hrAt(gs,ln);return`<td><span class="hr ${hrCls(h.r)}">${h.t}</span></td>`};
-      return`<tr class="click${ln===line?" sel":""}" data-mline="${ln}"><td><b class="num">${ln}</b>${ln===mainL&&bookLine(p,mStat)!=null?" ★":""}</td>${cell(log.slice(0,5))}${cell(log.slice(0,10))}${cell(log.slice(0,15))}${cell(log)}${cell(h2h)}
+      return`<tr class="click${ln===line?" sel":""}" data-mline="${ln}"><td><b class="num">${ln}</b>${ln===mainL&&bookLine(p,mStat)!=null?" ★":""}</td>${SPV?`<td>${simAt(mStat,"over",ln)}</td>`:""}${cell(log.slice(0,5))}${cell(log.slice(0,10))}${cell(log.slice(0,15))}${cell(log)}${cell(h2h)}
       <td>${ov?`<button class="pc ${inActive(ov.m.key)?"on":""}" data-key="${esc(ov.m.key)}">${fmtAm(ov.m.prices[ov.b])}</button> <span class="pm">${srcShort[ov.b]}</span>`:'<span class="na">–</span>'}</td>
       <td>${un?`<button class="pc ${inActive(un.m.key)?"on":""}" data-key="${esc(un.m.key)}">${fmtAm(un.m.prices[un.b])}</button> <span class="pm">${srcShort[un.b]}</span>`:'<span class="na">–</span>'}</td></tr>`}).join("")}</tbody></table></div></section>`:""}
-  ${mk.length?`<section><h3>Props for the next game</h3><div class="boxw" style="margin-top:8px"><table class="mini"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}<th>L10</th><th>vs ${esc(opp||"")}</th><th></th></tr></thead><tbody>
+  ${mk.length?`<section><h3>Props for the next game</h3><div class="boxw" style="margin-top:8px"><table class="mini"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}${SPV?"<th>Sim</th>":""}<th>L10</th><th>vs ${esc(opp||"")}</th><th></th></tr></thead><tbody>
     ${mk.map(m=>{const h=hits(p,m.stat,m.line,10,m.side),hh=h2h.length?h2h.filter(g=>m.side==="under"?val(g,m.stat)<m.line:val(g,m.stat)>m.line).length:null;
-      return`<tr><td>${esc((m.side==="over"?"Over ":"Under ")+m.line+" "+SL[m.stat])}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}
+      return`<tr><td>${esc((m.side==="over"?"Over ":"Under ")+m.line+" "+SL[m.stat])}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}${SPV?`<td>${simAt(m.stat,m.side,m.line)}</td>`:""}
       <td><span class="hr ${hrCls(h.r)}">${h.h}/${h.n}</span></td><td class="num">${hh==null?"–":hh+"/"+h2h.length}</td>
       <td><button class="add ${inActive(m.key)?"on":""}" data-key="${esc(m.key)}" aria-label="Add to parlay">${inActive(m.key)?"✓":"+"}</button></td></tr>`}).join("")}</tbody></table></div></section>`:""}
   <section><h3>Averages</h3><div class="boxw" style="margin-top:8px"><table class="mini"><thead><tr><th>Split</th><th>GP</th>${STATCOLS.map(([,l])=>`<th>${l}</th>`).join("")}<th>FG%</th><th>3P%</th></tr></thead><tbody>
@@ -1194,6 +1379,7 @@ function gameView(g){
     <section><h3>Lines</h3><div class="boxw" style="margin-top:8px"><table class="oddsT"><thead><tr><th>Bet</th>${SRC.map(s=>`<th>${srcShort[s]}</th>`).join("")}</tr></thead><tbody>
     ${oddsRows.map(([l,m])=>`<tr><td>${esc(l)}</td>${SRC.map(s=>`<td>${priceBtn(m,s)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
     <h3 style="margin-top:16px">Injury report</h3><div class="inj" style="padding:8px 0">${inj.length?inj.map(i=>`<div class="i">${injPill(i)}<span>${logo(i.team,14)} <b>${esc(i.team)}</b> ${esc(i.player)}</span></div>`).join(""):'<span class="pm">Nobody listed.</span>'}</div></section></div>
+  ${gameSimSection(g)}
   ${best8.length?`<section><h3>Best hit-rate props in this game</h3><div class="hot" style="margin-top:8px">${best8.slice(0,8).map(c=>`<div class="hotc tap" data-player="${esc(c.p.id)}"><div class="top"><button class="plink" data-player="${esc(c.p.id)}">${head(c.p,32)}<span class="nm pn">${esc(c.p.name)}</span></button></div>
     <div class="row"><span class="prop">${c.m.side==="over"?"O":"U"} ${c.m.line} ${SL[c.m.stat]}</span>${spark(c.p,c.m.stat,c.m.line,c.m.side)}</div>
     <div class="row"><span class="hr p-good">${c.h.h}/${c.h.n}</span><span class="num">${fmtAm(c.m.prices[c.b])} <span class="pm">${srcShort[c.b]}</span></span>
@@ -1380,7 +1566,7 @@ function updateMeta(){if(!D)return;const ds=D.days||[];
 function load(){
   return fetch("data.json?t="+Date.now(),{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(d=>{
     if(!firstLoad&&d.oddsAt===lastStamp){updateMeta();return}
-    lastStamp=d.oddsAt;D=d;D.markets=D.markets||[];MK={};PROPIDX={};
+    lastStamp=d.oddsAt;D=d;D.markets=D.markets||[];MK={};PROPIDX={};SIMC={};
     setSources();
     D.markets.forEach(m=>{MK[m.key]=m;if(m.type==="prop"&&m.pid)(PROPIDX[m.pid+"|"+m.stat]=PROPIDX[m.pid+"|"+m.stat]||[]).push(m)});
     $("#src").textContent=`Data: ESPN (stats, injuries, DraftKings lines), FanDuel, Polymarket, Kalshi. Odds snapshot ${d.oddsAt?new Date(d.oddsAt).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):""}. The page checks for new odds every 2 minutes.`;

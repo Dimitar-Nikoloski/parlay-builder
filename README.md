@@ -11,6 +11,17 @@ NBA slate, odds comparison and parlay builder. Pulls tonight's games, stats, inj
 
 Hard Rock Bet and DraftKings' own site block automated requests, so they aren't included.
 
+## Simulation engine
+
+The site plays each upcoming game 5,000 times in your browser (the `simulation engine` block in `site/index.html`):
+
+- Team scoring is anchored to the books' total and spread (team averages when no lines are posted).
+- Player minutes come from recent games. Minutes of players ruled out go to their teammates, and blowouts bench starters.
+- Per-minute production blends the last 20 games with the season. The opponent's defense against each stat (`dvp` in `data.json`, built by `build_data.py`) adjusts rebounds, assists, threes, steals and blocks.
+- Pace, team shooting nights and shot sharing between teammates are drawn once per simulated game. Legs from the same game therefore move together, and a parlay's chance is counted in the same simulated games instead of multiplying each leg's chance.
+
+It powers the **Sim** chances on player pages, game pages and parlays, the projected box scores, and the quick-pick rankings.
+
 ## Project layout
 
 ```

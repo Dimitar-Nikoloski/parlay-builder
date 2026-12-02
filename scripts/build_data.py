@@ -160,6 +160,32 @@ for p in players:
         if cur: p['log'] = cur
         if h2h: p['h2hPrev'] = h2h
 
+# --- Defense vs stat: how much each team gives up compared with what its opponents usually produce.
+# For every logged game we compare the player's actual stat with his season per-minute rate x minutes played,
+# then add it up per opponent. 1.05 = opponents get 5% more than normal. Shrunk toward 1 for small samples.
+DVP_STATS = ('pts', 'reb', 'ast', 'tpm', 'stl', 'blk', 'tov')
+acc = {}
+for p in players:
+    L = [g for g in p.get('log', []) if g['min'] > 0]
+    mins = sum(g['min'] for g in L)
+    if len(L) < 5 or mins < 100: continue
+    rate = {s: sum(g[s] for g in L) / mins for s in DVP_STATS}
+    for g in L:
+        if not g['opp'] or g['min'] < 10: continue
+        a = acc.setdefault(g['opp'], {'dates': set(), **{s: [0.0, 0.0] for s in DVP_STATS}})
+        a['dates'].add(g['d'])
+        for s in DVP_STATS:
+            a[s][0] += g[s]; a[s][1] += rate[s] * g['min']
+raw = {}
+for ab, a in acc.items():
+    if ab not in teams: continue
+    n = len(a['dates'])
+    raw[ab] = {s: 1 + ((a[s][0] / a[s][1]) - 1) * n / (n + 15) if a[s][1] else 1 for s in DVP_STATS}
+    teams[ab]['dvpN'] = n
+for s in DVP_STATS:  # re-centre so the league average is exactly 1
+    mean = sum(r[s] for r in raw.values()) / max(1, len(raw))
+    for ab, r in raw.items(): teams[ab].setdefault('dvp', {})[s] = round(r[s] / mean, 3)
+
 data = {'generated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), 'slateDate': day, 'days': days,
         'source': 'ESPN public data; odds from ' + ((games[0].get('odds') or {}).get('book') or 'n/a' if games else 'n/a'),
         'games': games, 'teams': teams, 'injuries': [i for i in injuries if i['team'] in playing] or injuries, 'players': players}
