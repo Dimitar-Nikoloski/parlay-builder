@@ -1607,6 +1607,8 @@ load();
 /* ---------- progressive web app ---------- */
 const isApp=document.documentElement.classList.contains("app");
 if("serviceWorker" in navigator&&location.protocol!=="file:"){
+  // a new version took over: reload once so the app shows it now, not on the next launch
+  if(navigator.serviceWorker.controller){let reloaded=false;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(!reloaded){reloaded=true;location.reload()}})}
   window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").then(r=>{
     document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")r.update().catch(()=>{})});
   }).catch(()=>{}));
