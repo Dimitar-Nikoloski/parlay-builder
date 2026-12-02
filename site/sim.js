@@ -37,12 +37,14 @@
 
   /* Settings the model check tunes (scripts/backtest.js reports them; see tune() below). */
   // Tuned Dec 2 2026 on 263 replayed games (Oct-Dec): log loss 0.6346 -> 0.630. The wider spreads did most of it.
+  // Then last season's rates as a starting point (prior 10, spreads back to 1.3): 0.6299 -> 0.6222, early and late games alike.
+  // Last season's minutes made it worse (roles change), so priorMin stays 0.
   const PARAMS = {
     recW: 0.65,      // per-minute rates: weight on the last 20 games (rest on the season)
     decay: 0.90,     // how fast older games fade in those 20
     minRecW: 0.50,   // minutes: weight on recent games (rest on the season average)
     minNoise: 0.22,  // game-to-game swing in minutes
-    phiScale: 1.5,   // widens (>1) or narrows (<1) each stat's spread around its average
+    phiScale: 1.3,   // widens (>1) or narrows (<1) each stat's spread around its average
     share: 0.6,      // how strongly teammates' points pull against each other
     pace: 0.055, teamSh: 0.035,
     role: 1,         // 1 = project minutes from games in his current role (starter or bench)
@@ -53,6 +55,8 @@
     // games after Nov 15 (when defense numbers settle). Retest later: build with SHOT_ZONES=1 and backtest.
     zone: 0,         // how far a player's 2s and free throws follow the opponent's points allowed in his zones
     zone3: 0,        // the same for threes
+    prior: 10,       // last season's per-minute rates count as this many games of this season (fades as games pile up)
+    priorMin: 0,     // the same for minutes
   };
 
   /* ---------- shot zones ----------
@@ -109,6 +113,9 @@
       if (P.role && role != null) { const same = L0.slice(0, 15).filter(g => g.st === role); if (same.length >= 3) Lm = same.slice(0, 10) }
       let ws = 0, mw = 0; Lm.forEach((g, i) => { const w = Math.pow(.85, i); ws += w; mw += w * g.min });
       let mins = P.minRecW * mw / ws + (1 - P.minRecW) * (+p.min || mw / ws);
+      // last season as a starting point: worth `prior` games, so it fades as this season's games pile up
+      const pv = p.prev && +p.prev.min > 0 ? p.prev : null, nG = L0.length;
+      if (pv && P.priorMin) mins = (nG * mins + P.priorMin * pv.min) / (nG + P.priorMin);
       if (b2b && mins >= 28) mins *= 1 - P.b2b;
       const inj = injOf(p);
       if (isOutInj(inj)) { const sh = playedIn(p, dates.slice(0, 5)); if (sh > 0) { freed += mins * sh; outs.push({ p, mins: mins * sh }) } continue }
@@ -120,6 +127,7 @@
       for (const s of ST) {
         let a = 0, b = 0; L.forEach((g, i) => { a += w[i] * g[s]; b += w[i] * g.min });
         const rec = b ? a / b : 0, sea = +p.min ? (+p[s] || 0) / p.min : rec; rate[s] = P.recW * rec + (1 - P.recW) * sea;
+        if (pv && P.prior) rate[s] = (nG * rate[s] + P.prior * (+pv[s] || 0) / pv.min) / (nG + P.prior);
         let v = 0, m = 0; L.forEach(g => { const e = rate[s] * g.min; v += (g[s] - e) ** 2; m += e });
         phi[s] = P.phiScale * Math.min(s === "pts" ? 6 : 3.5, Math.max(s === "pts" ? 1.6 : 1, m > 0 ? v / m : 1));
       }
@@ -251,7 +259,7 @@
   function asOf(p, day) {
     const log = (p.log || []).filter(g => g.d < day); if (!log.length) return null;
     const pl = log.filter(g => g.min > 0), n = pl.length || 1, avg = k => pl.reduce((t, g) => t + (+g[k] || 0), 0) / n;
-    const q = { id: p.id, name: p.name, team: p.team, log, min: avg("min") }; for (const s of ST) q[s] = avg(s); return q;
+    const q = { id: p.id, name: p.name, team: p.team, log, min: avg("min"), prev: p.prev }; for (const s of ST) q[s] = avg(s); return q;
   }
   function backtest(data, opt) {
     opt = opt || {}; const N = opt.N || 2000, P = opt.P || PARAMS, onProgress = opt.onProgress;

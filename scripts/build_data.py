@@ -230,21 +230,28 @@ def parse_log(j, pid=None):
     out.sort(key=lambda x: x['d'], reverse=True)
     return out
 def gl(p):
-    cur, h2h = [], []
+    cur, h2h, prev = [], [], None
     try: cur = parse_log(get(GL.format(p['id'])), p['id'])
     except Exception: pass
     opp = opp_of.get(p['team'])
-    if season and opp:
-        try: h2h = [g for g in parse_log(get(GL.format(p['id']) + f'?season={season - 1}')) if g['opp'] == opp]
+    if season:
+        try:
+            last = parse_log(get(GL.format(p['id']) + f'?season={season - 1}'))
+            if opp: h2h = [g for g in last if g['opp'] == opp]
+            # last season's averages, a starting point for the sim while this season's sample is small
+            pl_ = [g for g in last if g['min'] > 0]
+            if len(pl_) >= 10:
+                prev = {'gp': len(pl_), **{k: round(sum(g[k] for g in pl_) / len(pl_), 2) for k in ('min', 'pts', 'reb', 'ast', 'tpm', 'stl', 'blk')}}
         except Exception: pass
-    return p['id'], (cur, h2h)
+    return p['id'], (cur, h2h, prev)
 with cf.ThreadPoolExecutor(10) as ex:
     logs = dict(ex.map(gl, targets))
 for p in players:
     if p['id'] in logs:
-        cur, h2h = logs[p['id']]
+        cur, h2h, prev = logs[p['id']]
         if cur: p['log'] = cur
         if h2h: p['h2hPrev'] = h2h
+        if prev: p['prev'] = prev
 
 # --- Defense vs stat: how much each team gives up compared with what its opponents usually produce.
 # For every logged game we compare the player's actual stat with his season per-minute rate x minutes played,
