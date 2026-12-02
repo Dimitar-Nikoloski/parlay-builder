@@ -988,7 +988,7 @@ function qpCandidates(src,opt={}){
     const market=srcs.reduce((t,s)=>t+1/amToDec(m.prices[s]),0)/srcs.length; // avg implied chance across sources
     if(market<minMarket)continue;
     const sim=simProb(m);                             // simulated chance, when the game can be simulated
-    cands.push({m,p,dec,sim,score:(sim!=null?0.45*sim+0.2*model+0.35*market:(model+market)/2)+0.01*(srcs.length-1)});
+    cands.push({m,p,dec,sim,market,score:(sim!=null?0.45*sim+0.2*model+0.35*market:(model+market)/2)+0.01*(srcs.length-1)});
   }
   return cands.sort((a,b)=>b.score-a.score);
 }
@@ -1059,6 +1059,58 @@ function pickExact(cands,n,lo,hi){
   }
   return null;
 }
+/* Target odds: the k legs with the highest simulated chance of all hitting, paying between lo and hi (decimal).
+   Each leg is worth log(sim chance) + w*log(price): w trades safe legs against long ones. Several w's are tried,
+   then legs are swapped one at a time while the joint chance rises. Same-game legs are judged together in the
+   simulation (like the builder's Sim number); legs in different games multiply. */
+const LEGHITS=new Map(),SIM_MAX_GAP=0.15;
+function legHits(m){const key=m.key+"|"+D.generated;if(LEGHITS.has(key))return LEGHITS.get(key);
+  const S=simOfGameId(m.game),f=S&&simHitFn(S,m);let o=null;
+  if(f){const a=new Uint8Array(S.N);for(let i=0;i<S.N;i++)a[i]=f(i)?1:0;const r=simRaw(m),q=simProb(m);if(r>0&&q!=null)o={a,N:S.N,ratio:q/r}}
+  LEGHITS.set(key,o);return o}
+function jointFast(legs){const byG={};for(const c of legs)(byG[c.m.game]=byG[c.m.game]||[]).push(c);
+  let p=1;for(const L of Object.values(byG)){
+    if(L.length===1){p*=L[0].sim;continue}
+    const hs=L.map(c=>legHits(c.m));if(hs.some(h=>!h)){for(const c of L)p*=c.sim;continue}
+    const N=hs[0].N;let n=0;
+    outer:for(let i=0;i<N;i++){for(const h of hs)if(!h.a[i])continue outer;n++}
+    p*=n/N;for(const h of hs)p*=h.ratio}
+  return Math.min(1,p)}
+// every leg the sim can judge, priced anywhere from -2500 to +4900 (built once per Target odds tap)
+function simPool(src){return qpCandidates(src,{minDec:1.04,maxDec:50,minMarket:0}).filter(c=>c.sim!=null)}
+function simBestLegs(all,k,lo,hi){
+  const perLeg=Math.pow(Math.sqrt(lo*hi),1/k),L=Math.log(lo),H=Math.log(hi);
+  const maxDec=Math.max(2.5,perLeg*1.6),minDec=Math.min(1.25,Math.max(1.04,perLeg*0.9)),minMarket=Math.min(0.5,0.8/perLeg);
+  const pool=all.filter(c=>{if(c.dec<minDec||c.dec>maxDec||c.market<minMarket||c.sim<=0.02)return false;
+      // hunting for the highest sim chance lands on the legs where the sim disagrees most with the books, and big
+      // disagreements are mostly the sim missing something (news, a role change). Keep legs within 15 points of the
+      // books' own chance until the model check has real closing lines to prove bigger edges hold up.
+      const mk=mktNoVig(c.m);return mk==null||Math.abs(c.sim-mk)<=SIM_MAX_GAP});
+  if(pool.length<k)return null;
+  let best=null;
+  for(const w of [0,.15,.3,.45,.6,.8,1,1.25,1.5,2,2.5,3.5]){
+    const cs=pool.map(c=>({...c,score:Math.log(c.sim)+w*Math.log(c.dec)})).sort((a,b)=>b.score-a.score);
+    const l=pickExact(cs,k,lo,hi);if(!l)continue;
+    const p=jointFast(l);if(!best||p>best.p)best={p,legs:l,cs};
+  }
+  if(!best)return null;
+  // swap legs while the joint chance rises (one leg per player, at most 3 per game, price stays in the window)
+  const top=best.cs.slice(0,120);let legs=best.legs,p=best.p;
+  for(let pass=0;pass<4;pass++){let improved=false;
+    for(let i=0;i<legs.length;i++){
+      const rest=legs.filter((_,j)=>j!==i),lp=rest.reduce((t,c)=>t+Math.log(c.dec),0),pl=new Set(rest.map(c=>c.p.id)),pg={};
+      for(const c of rest)pg[c.m.game]=(pg[c.m.game]||0)+1;
+      for(const c of top){
+        if(c===legs[i]||pl.has(c.p.id)||(pg[c.m.game]||0)>=3)continue;
+        const v=lp+Math.log(c.dec);if(v<L-1e-9||v>H+1e-9)continue;
+        const cand=[...rest.slice(0,i),c,...rest.slice(i)],q=jointFast(cand);
+        if(q>p*1.0005){legs=cand;p=q;improved=true}
+      }
+    }
+    if(!improved)break;
+  }
+  return{legs,p};
+}
 function quickPickOdds(raw,rawLegs){
   const t=parseInt(String(raw||"").replace(/\s/g,""),10);
   if(isNaN(t)||Math.abs(t)<100){qpMsg("Type American odds like +500 or -150.");return}
@@ -1074,20 +1126,21 @@ function quickPickOdds(raw,rawLegs){
       .map(c=>({...c,score:c.score-(c.m.stat==="tpm"?0.15:0)}))  // 3-pointers are streaky: push them back
       .sort((a,b)=>b.score-a.score);
   }
-  const chance=l=>l.reduce((x,c)=>x*(c.sim??modelProb(c.m)??0.5),1);  // same hit chance the builder shows
-  let cands,legs,note="",chose="";
-  if(typedLegs){cands=candsFor(n);legs=pickExact(cands,n,lo,hi)}
-  else{
-    // no leg count typed: try every count up to 2 legs per +100 and keep the one most likely to hit
-    const maxN=Math.min(MAXLEGS,Math.max(2,Math.floor(2*t/100)));
-    let bestP=-1;
-    for(let k=2;k<=maxN;k++){
-      const cs=candsFor(k),l=pickExact(cs,k,lo,hi);if(!l)continue;
-      const p=chance(l);
-      if(p>bestP*1.002){bestP=p;legs=l;cands=cs;n=k}        // a longer parlay has to be clearly better to win
-    }
-    if(legs)chose=`Picked ${n} legs: the most likely way to reach ${label} (${(bestP*100).toFixed(1)}% to hit).`;
-    else{n=Math.min(MAXLEGS,Math.max(2,Math.round(t/100)));cands=candsFor(n)}
+  // the same hit chance the builder shows: same-game legs counted together in the simulation
+  const chance=l=>simJoint(l.map(c=>c.m))??l.reduce((x,c)=>x*(c.sim??modelProb(c.m)??0.5),1);
+  let cands,legs,note="",chose="",bestP=-1;
+  const maxN=typedLegs?n:Math.min(MAXLEGS,Math.max(2,Math.floor(2*t/100)));
+  // highest simulated chance for each leg count (Auto tries every count up to 2 legs per +100 and keeps the best)
+  const all=simPool(src);let worse=0;
+  for(let k=typedLegs?n:2;k<=maxN;k++){
+    const r=simBestLegs(all,k,lo,hi);if(!r)continue;
+    if(r.p>bestP*1.002){bestP=r.p;legs=r.legs;n=k;worse=0}  // a longer parlay has to be clearly better to win
+    else if(++worse>=3)break;                               // more legs keep losing: stop looking
+  }
+  if(legs)chose=`Picked ${n} legs: the highest simulated chance at ${label} (${(bestP*100).toFixed(1)}% to hit).`;
+  else{   // nothing the sim can judge (games not simulated): the old most-likely list
+    if(!typedLegs)n=Math.min(MAXLEGS,Math.max(2,Math.round(t/100)));
+    cands=candsFor(n);legs=pickExact(cands,n,lo,hi);if(legs)chose=`Picked ${n} legs at ${label}.`;
   }
   if(!legs){                                         // can't hit the window with exactly n legs: get as close as possible
     legs=pickLegs(cands,(c,l)=>l.length<MAXLEGS&&prod(l)*c.dec<=hi,l=>prod(l)>=lo||l.length>=MAXLEGS);
@@ -1119,7 +1172,7 @@ function qpPanel(S){
       <div class="stepper"><button data-qplegs="${S}|-1" aria-label="Fewer legs">−</button><span><small>Legs</small><b>${lg||"Auto"}</b></span><button data-qplegs="${S}|1" aria-label="More legs">+</button></div>
     </div>
     <button class="btn primary qpgo" data-qpgo="${S}">${qpGoText(S)}</button>
-    <p class="pm" style="margin:0">Pays within 99 of your odds. On Auto, the site uses however many legs give the best chance to hit (never more than 2 per +100).</p>
+    <p class="pm" style="margin:0">Pays within 99 of your odds. On Auto, the site picks the legs and leg count with the highest simulated chance to hit (never more than 2 legs per +100), using legs where the sim and the books roughly agree.</p>
   </div>
   <label class="qpsrc"><span class="pm">Every leg bettable at</span><select data-qpsrc>${[...SRC.map(k=>[k,srcName(k)]),["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${esc(l)}</option>`).join("")}</select></label>
   <p class="pm qpmsg" role="status"></p>

@@ -57,6 +57,11 @@
     zone3: 0,        // the same for threes
     prior: 10,       // last season's per-minute rates count as this many games of this season (fades as games pile up)
     priorMin: 0,     // the same for minutes
+    // players projected for this many minutes or more always play unless ruled out. Before this, a starter back
+    // from injury was dropped from whole simulated games (OG Anunoby: 20 projected minutes instead of 35).
+    // Log loss 0.6222 -> 0.6155. Lower values score even better, but only because the replay marks every
+    // benching as "ruled out" in hindsight; live, coach's-decision benchings of bench players aren't reported.
+    availMin: 16,
   };
 
   /* ---------- shot zones ----------
@@ -120,7 +125,8 @@
       const inj = injOf(p);
       if (isOutInj(inj)) { const sh = playedIn(p, dates.slice(0, 5)); if (sh > 0) { freed += mins * sh; outs.push({ p, mins: mins * sh }) } continue }
       // deep bench guys sit some nights; anyone who played the last 3 is a regular
-      let avail = playedIn(p, dates); if (playedIn(p, dates.slice(0, 3)) === 1) avail = 1;
+      // (rotation regulars who missed games were hurt or resting: the injury report covers that, so they always play)
+      let avail = playedIn(p, dates); if (playedIn(p, dates.slice(0, 3)) === 1 || (P.availMin && mins >= P.availMin)) avail = 1;
       if (inj) avail *= 0.9;
       if (mins < 6 || avail < .3) continue;
       const rate = {}, phi = {}, w = L.map((g, i) => Math.pow(P.decay, i));
