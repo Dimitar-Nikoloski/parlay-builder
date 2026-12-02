@@ -91,9 +91,30 @@ need = [d for d in past_days if not (d < settled and d in gcache['days'])]
 with cf.ThreadPoolExecutor(8) as ex:
     fetched = list(ex.map(past_events, need))
 past = [e for _, evs in fetched if evs for e in evs] + list(today['events'])
+# Shot zones from the play-by-play. ESPN's court is 50 ft wide with the basket at (25, 1).
+# Each zone keeps [attempts, makes]: rim (<4 ft), short (4-14 ft), mid-range two, three, free throws.
+ZONES = ('rim', 'short', 'mid', 'three', 'ft')
+def shot_zones(s):
+    team_side = {str(c['team']['id']): c['homeAway'] for c in s.get('header', {}).get('competitions', [{}])[0].get('competitors', [])}
+    per, side = {}, {'away': [0] * 10, 'home': [0] * 10}
+    for p in s.get('plays', []):
+        if not p.get('shootingPlay'): continue
+        pa = p.get('pointsAttempted'); c = p.get('coordinate') or {}; who = (p.get('participants') or [{}])[0].get('athlete', {}).get('id')
+        if pa == 1: z = 4
+        elif pa == 3: z = 3
+        elif pa == 2:
+            x, y = c.get('x'), c.get('y')
+            if x is None or abs(x) > 100: continue   # no location recorded
+            dist = ((x - 25) ** 2 + (y - 1) ** 2) ** .5
+            z = 0 if dist < 4 else 1 if dist < 14 else 2
+        else: continue
+        made = 1 if p.get('scoringPlay') else 0
+        for arr in (per.setdefault(who, [0] * 10) if who else None, side.get(team_side.get(str((p.get('team') or {}).get('id'))))):
+            if arr is not None: arr[2 * z] += 1; arr[2 * z + 1] += made
+    return per, side
 def box(e):
     g = gcache['games'].get(e['id'])
-    if g and g.get('total') is not None and 'st' in g: return g
+    if g and g.get('total') is not None and 'st' in g and 'z' in g: return g
     c = e['competitions'][0]; t = {x['homeAway']: x for x in c['competitors']}
     g = {'id': e['id'], 'day': et_day(e['date']), 'away': t['away']['team']['abbreviation'], 'home': t['home']['team']['abbreviation'],
          'as': int(t['away'].get('score') or 0), 'hs': int(t['home'].get('score') or 0), 'total': None, 'spreadHome': None}
@@ -102,6 +123,8 @@ def box(e):
         pc = next((x for x in s.get('pickcenter', []) if x.get('overUnder') is not None), None)
         if pc: g['total'] = pc.get('overUnder'); g['spreadHome'] = pc.get('spread')
         g['st'] = [a['athlete']['id'] for tm_ in s.get('boxscore', {}).get('players', []) for a in (tm_.get('statistics') or [{}])[0].get('athletes', []) if a.get('starter')]
+        per, side = shot_zones(s)
+        if sum(side['away']) and sum(side['home']): g['z'] = per; g['za'] = side['away']; g['zh'] = side['home']
     except Exception: pass
     return g
 done_ev = [e for e in past if ((e.get('status') or {}).get('type') or {}).get('state') == 'post']
@@ -111,12 +134,25 @@ with cf.ThreadPoolExecutor(10) as ex:
 for d, evs in fetched:
     if evs is not None and d < settled: gcache['days'][d] = [e['id'] for e in evs]
 oldest = past_days[-1]
+# games cached before shot zones existed: fetch just their play-by-play once
+def add_zones(g):
+    try:
+        per, side = shot_zones(get(f'{ESPN}/site/v2/sports/basketball/nba/summary?event={g["id"]}'))
+        if sum(side['away']) and sum(side['home']): g['z'] = per; g['za'] = side['away']; g['zh'] = side['home']
+        else: g['z'] = {}   # no play-by-play for this game: don't ask again
+    except Exception: pass
+with cf.ThreadPoolExecutor(10) as ex:
+    list(ex.map(add_zones, [g for g in gcache['games'].values() if g['day'] >= oldest and 'z' not in g]))
 recent = sorted((g for g in gcache['games'].values() if g['day'] >= oldest), key=lambda g: g['day'])
 starters = {g['id']: set(g.get('st') or []) for g in recent}
+# Shot zones are always saved in the archive. They only go into data.json with SHOT_ZONES=1: the zone matchup in
+# sim.js (PARAMS.zone / zone3) didn't beat the model without it (tested Dec 2 2026), so phones don't download them.
+WITH_ZONES = os.environ.get('SHOT_ZONES') == '1'
+pzones = {g['id']: g['z'] for g in recent if g.get('z')} if WITH_ZONES else {}
 os.makedirs(ARCHIVE, exist_ok=True)
 json.dump(gcache, open(GCACHE, 'w', encoding='utf-8'), separators=(',', ':'), sort_keys=True)
-print(len(recent), 'finished games,', sum(g['total'] is not None for g in recent), 'with closing lines,', sum(bool(g.get('st')) for g in recent), 'with starters')
-recent = [{k: v for k, v in g.items() if k != 'st'} for g in recent]
+print(len(recent), 'finished games,', sum(g['total'] is not None for g in recent), 'with closing lines,', sum(bool(g.get('st')) for g in recent), 'with starters,', sum(bool(g.get('z')) for g in recent), 'with shot zones')
+recent = [{k: v for k, v in g.items() if k not in ('st', 'z') and (WITH_ZONES or k not in ('za', 'zh'))} for g in recent]
 
 # --- Standings / team ratings
 st = load('standings.json'); teams = {}
@@ -190,6 +226,7 @@ def parse_log(j, pid=None):
                             'tpm': tpm, 'tpa': tpa, 'fgm': fgm, 'fga': fga, 'ftm': ftm, 'fta': fta,
                             'stl': int(s['steals']), 'blk': int(s['blocks']), 'tov': int(s['turnovers']), 'pf': int(s['fouls'])})
                 if pid and starters.get(ev['eventId']): out[-1]['st'] = 1 if pid in starters[ev['eventId']] else 0
+                if pid and pid in pzones.get(ev['eventId'], {}): out[-1]['z'] = pzones[ev['eventId']][pid]
     out.sort(key=lambda x: x['d'], reverse=True)
     return out
 def gl(p):

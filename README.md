@@ -32,6 +32,8 @@ Every update, `scripts/backtest.js` (Node, run by the workflow) replays this sea
 - It scores each player line against what actually happened, against the last-10 hit rate, and against the books' real closing lines once the archive has them. It also checks projected minutes against minutes played.
 - It writes `site/backtest.json`. That file holds the results shown at `#model`, a small per-stat correction, and, once 500 real closing lines are saved, a sim + books blend. The site applies both to every simulated chance.
 
+A shot-zone matchup (where each defense gives up points: rim, short, mid-range, three, free throws, from ESPN's play-by-play) is built in but switched off. It didn't beat the model without it. The zones keep accumulating in the archive, so it can be retested later in the season: run `build_data.py` with `SHOT_ZONES=1`, then backtest with `zone`/`zone3` set.
+
 The sim's settings (`PARAMS` in `site/sim.js`) were tuned against the season with `SwishSim.tune()`. No Node on your PC? Open the Model check page and press **Run it in this browser**.
 
 ### Archive

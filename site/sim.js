@@ -49,7 +49,39 @@
     b2b: 0.04,       // starters lose this share of minutes on the second night of a back-to-back
     split: 1,        // 1 = when a teammate is ruled out, give his minutes to whoever picked them up before
     splitUse: 0,     // 1 = also raise their scoring rate by how they scored without him
+    // Shot-zone matchup, off: on 263 games it scored slightly worse at every strength, and even on the
+    // games after Nov 15 (when defense numbers settle). Retest later: build with SHOT_ZONES=1 and backtest.
+    zone: 0,         // how far a player's 2s and free throws follow the opponent's points allowed in his zones
+    zone3: 0,        // the same for threes
   };
+
+  /* ---------- shot zones ----------
+     Zone arrays are [att, made] x [rim, short (4-14 ft), mid-range two, three, free throw] (built by build_data.py).
+     zoneDefense(): for every team, points allowed per game from each zone vs the league, from games before `day` only,
+     shrunk toward 1 for small samples. zoneProfile(): where a player's points come from (his games before that day). */
+  const ZV = [2, 2, 2, 3, 1], zoneCache = {};
+  function zoneDefense(recent, day) {
+    const d8 = String(day).replace(/-/g, ""), key = d8 + "|" + (recent || []).length;
+    if (zoneCache[key]) return zoneCache[key];
+    const acc = {}, lg = [0, 0, 0, 0, 0]; let lgN = 0;
+    for (const g of recent || []) {
+      if (!(g.day < d8) || !g.za || !g.zh) continue;
+      for (const [t, allowed] of [[g.home, g.za], [g.away, g.zh]]) {
+        const a = acc[t] = acc[t] || { n: 0, p: [0, 0, 0, 0, 0] }; a.n++; lgN++;
+        for (let z = 0; z < 5; z++) { const pts = allowed[2 * z + 1] * ZV[z]; a.p[z] += pts; lg[z] += pts }
+      }
+    }
+    const out = {};
+    if (lgN) for (const [t, a] of Object.entries(acc)) {
+      out[t] = a.p.map((p, z) => { const raw = lg[z] ? (p / a.n) / (lg[z] / lgN) : 1; return 1 + (raw - 1) * a.n / (a.n + 15) });
+    }
+    return zoneCache[key] = out;
+  }
+  function zoneProfile(p) {
+    const L = (p.log || []).filter(g => g.z && g.min > 0).slice(0, 30); if (L.length < 5) return null;
+    const pts = [0, 0, 0, 0, 0]; for (const g of L) for (let z = 0; z < 5; z++) pts[z] += g.z[2 * z + 1] * ZV[z];
+    const two = pts[0] + pts[1] + pts[2] + pts[4]; return two >= 20 ? { two, pts } : null;
+  }
 
   const dayBefore = d => { const t = new Date(d + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10) };
   /* how a player did in games a teammate missed vs games they both played (this season) */
@@ -91,6 +123,12 @@
         let v = 0, m = 0; L.forEach(g => { const e = rate[s] * g.min; v += (g[s] - e) ** 2; m += e });
         phi[s] = P.phiScale * Math.min(s === "pts" ? 6 : 3.5, Math.max(s === "pts" ? 1.6 : 1, m > 0 ? v / m : 1));
       }
+      // shot-zone matchup: scale his 2s + free throws by what this defense allows in the zones he scores from
+      // (the team total is re-anchored to the books below, so this mostly moves points between teammates)
+      if ((P.zone || P.zone3) && dv.zone) { const pr = zoneProfile(p);
+        if (pr) { const R = dv.zone, other = Math.max(0, rate.pts - 3 * rate.tpm);
+          const mo = (pr.pts[0] * R[0] + pr.pts[1] * R[1] + pr.pts[2] * R[2] + pr.pts[4] * R[4]) / pr.two;
+          rate.tpm *= Math.pow(R[3], P.zone3 || 0); rate.pts = 3 * rate.tpm + other * Math.pow(mo, P.zone || 0) } }
       ps.push({ p, mins, avail, rate, phi, inj });
     }
     // teammates ruled out who'd been playing: hand their minutes (and some usage) to whoever picked them up before
@@ -241,7 +279,7 @@
       if (rosters[A].filter(q => actual[q.id]).length < 6 || rosters[H].filter(q => actual[q.id]).length < 6) return;
       const margin = -(+g.spreadHome), total = +g.total;
       const ctx = { A, H, total, margin, day, exp: { [H]: (total + margin) / 2, [A]: (total - margin) / 2 } };
-      const dv = t => (data.teams[t] && data.teams[t].dvp) || {};
+      const zd = zoneDefense(data.recent, g.day), dv = t => Object.assign({}, (data.teams[t] && data.teams[t].dvp) || {}, zd[t] ? { zone: zd[t] } : {});
       const injOf = ih ? (p => p._inj || null) : (p => outs.has(p.id) ? { status: "Out" } : null);
       const S = simulate(ctx, rosters, { [A]: dv(H), [H]: dv(A) }, injOf, "bt|" + g.id, N, P);
       let cov = 0, ov = 0; for (let i = 0; i < N; i++) { if (S.score[H][i] - S.score[A][i] > margin) cov++; if (S.score[H][i] + S.score[A][i] > total) ov++ }
@@ -366,7 +404,7 @@
     }
     return { P, ll: best, log };
   }
-  const api = { ST, PARAMS, rngOf, mkNorm, nbDraw, simulate, simArr, lineProb, hitFn, dist, isOutInj, calibrate, fitCalibration, backtest, tune, asOf, blendP };
+  const api = { ST, PARAMS, rngOf, mkNorm, nbDraw, simulate, simArr, lineProb, hitFn, dist, isOutInj, calibrate, fitCalibration, backtest, tune, asOf, blendP, zoneDefense, zoneProfile };
   root.SwishSim = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
