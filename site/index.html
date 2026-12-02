@@ -359,6 +359,38 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 .app .mpanel{max-width:none;min-height:100%;border:0;border-radius:0;animation:sheetIn .22s cubic-bezier(.2,.8,.2,1)}
 .app .mbar{top:0;border-radius:0;padding-top:calc(10px + env(safe-area-inset-top,0px))}
 .app .gsr{position:fixed;left:10px;right:10px;top:auto;max-height:60vh}
+.qpphone{display:none}
+.qpk{display:flex;flex-direction:column;gap:10px}
+.qpgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.qpb{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;min-height:56px;padding:9px 12px;border-radius:var(--r);
+  border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;cursor:pointer}
+.qpb b{font:700 16px/1.1 var(--display)}
+.qpb small{font-size:11px;color:var(--muted)}
+.qpb:hover{border-color:var(--fg)}
+.qpb.lottob{border-style:dashed;border-color:var(--accent)}.qpb.lottob b{color:var(--accent)}
+.qpb.on{border-color:var(--fg);background:var(--surface-2)}
+.qpodds{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface-2)}
+.qpchips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.qpchips::-webkit-scrollbar{display:none}
+.qpchips .chip{flex:1 0 auto;min-height:40px;font:600 14px var(--mono)}
+.qpinrow{display:flex;gap:8px;align-items:stretch}
+.oddsfield{display:flex;flex:1 1 auto;min-width:0;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.signb{width:46px;flex:none;border:0;border-right:1px solid var(--line);background:var(--surface-2);color:var(--fg);font:700 20px var(--mono);cursor:pointer}
+.oddsfield input{flex:1;min-width:0;border:0;background:transparent;color:var(--fg);font:600 20px var(--mono);padding:10px 12px;outline:none}
+.oddsfield:focus-within{border-color:var(--accent)}
+.stepper{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden;flex:none}
+.stepper button{width:44px;border:0;background:var(--surface-2);color:var(--fg);font:600 20px var(--body);cursor:pointer}
+.stepper span{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:56px;padding:0 6px}
+.stepper small{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.stepper b{font:700 16px var(--mono)}
+.qpgo{min-height:48px;font-size:15px;width:100%}
+.qpsrc{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.qpk .qpmsg{margin:0;color:var(--warn)}
+@media (max-width:700px){
+  .qp{display:none!important}
+  .qpphone{display:block;padding-block:10px;background:var(--surface);border-bottom:1px solid var(--line)}
+  .qpgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 .chips.pchips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;max-width:100%}
 .chips.pchips .chip{flex:none;white-space:nowrap}
 .altrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
@@ -406,6 +438,7 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
   <div class="wrap target"><label for="activeSel">Adding picks to</label><select id="activeSel"></select><button class="btn sm" id="newP">+ New parlay</button>
     <span class="qp"><span class="lbl">Quick pick</span><button class="btn sm primary" data-qp="5">Top 5 most likely</button><button class="btn sm primary" data-qp="10">Top 10 most likely</button><button class="btn sm lotto" data-lotto title="5 legs priced around +200 each">Lotto 5 · ~+200 legs</button>
       <span class="oddsbox"><input type="text" class="oddsIn" id="qpOdds" data-qpodds="h" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegs" data-qpodds="h" min="2" max="25" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn sm primary" data-qpgo="h">Build to these odds</button></span><span class="pm qpmsg" role="status"></span></span></div>
+  <div class="wrap qpphone" id="qpPhone"></div>
   <div class="wrap dockw">
     <button class="docktog" id="dockTog" aria-haspopup="dialog"><span id="dockSum">No legs yet</span><span class="chev" aria-hidden="true">Builder &amp; quick pick ⤢</span></button>
   </div>
@@ -742,12 +775,8 @@ function renderDock(){
 function builderView(){
   const pl=P(),r=priceParlay(pl),pr=parlays.map(priceParlay);
   return`<div class="hero"><div><div class="big" id="mtitle">Parlay builder</div><div class="facts"><span>Picks you tap anywhere on the site land in the parlay marked <b>Adding here</b>.</span></div></div></div>
-  <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks tonight's player props most likely to hit, using each player's last 15 games and what the books' prices say.</p></div>
-    <div class="qprow"><button class="btn primary" data-qp="5">Top 5 most likely</button><button class="btn primary" data-qp="10">Top 10 most likely</button><button class="btn lotto" data-lotto title="5 legs priced around +200 each">Lotto 5 · ~+200 legs</button>
-    <span class="oddsbox"><input type="text" class="oddsIn" id="qpOddsM" data-qpodds="m" inputmode="numeric" placeholder="+500" aria-label="Target parlay odds"><input type="number" class="oddsIn legsIn" id="qpLegsM" data-qpodds="m" min="2" max="25" placeholder="legs" aria-label="Number of legs (optional)"><button class="btn primary" data-qpgo="m">Build to these odds</button></span></div>
-    <p class="pm" style="margin:0">Type the parlay odds you want (for example +500) and, if you like, how many legs. The site builds the most likely parlay that pays within 99 of your odds, so +401 to +599. Leave legs empty and it picks however many legs give the best chance to hit, never more than 2 legs per +100 (so up to 10 legs for +500). <span class="qpmsg" role="status"></span></p>
-    <div class="qprow">
-    <label class="pm" for="qpSrcM">Every leg bettable at</label><select id="qpSrcM" data-qpsrc>${[["fd","FanDuel"],["ks","Kalshi"],["pm","Polymarket"],["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${l}</option>`).join("")}</select></div></section>
+  <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks tonight's props most likely to hit, from each player's last 15 games and the books' prices.</p></div>
+    ${qpPanel("M")}</section>
   <section><div class="controls" style="margin:0 0 10px"><div class="ctl" style="min-width:0;flex:1 1 100%"><span class="lbl">Your parlays</span><div class="chips pchips">${parlays.map((p,i)=>`<span class="pchip"><button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button><button class="pchipx" data-delp="${i}" aria-label="Delete ${esc(p.name)}" title="Delete this parlay">×</button></span>`).join("")}<button class="chip" id="newP3">+ New parlay</button>${parlays.length>1||pl.legs.length?`<button class="chip delall" data-delall>Clear all ${parlays.length}</button>`:""}</div></div>
     <div class="ctl"><label class="lbl" for="stakeM">Stake ($)</label><input type="number" id="stakeM" data-stake min="0" step="1" value="${stakeAmt}" style="width:100px"></div></div>
     ${parlayCard(pl,active,r,"m-")}</section>`;
@@ -877,7 +906,51 @@ function quickPickOdds(raw,rawLegs){
   qpMsg(note||(ok?chose:`Closest the site could get to ${label} was ${decToAm(got)}.`));
   addQuickParlay(`Most likely at ${label} · ${legs.length} legs`+(src==="any"?"":` · ${srcShort[src]}`),legs,{src,target:t,got:decToAm(got),hitTarget:ok,wantLegs:n});
 }
-function runOddsPick(scope){quickPickOdds($(scope==="m"?"#qpOddsM":"#qpOdds")?.value,$(scope==="m"?"#qpLegsM":"#qpLegs")?.value)}
+/* ---------- quick pick panel for phones + the builder (big tap targets, presets, a legs stepper) ---------- */
+const qpUI={open:false,odds:{M:"",P:""},sign:{M:"+",P:"+"},legs:{M:"",P:""}};
+try{qpUI.open=localStorage.getItem("pb-qpopen")==="1"}catch(_){}
+const QP_PRESETS=["+200","+300","+500","+1000","+2000"];
+function qpPanel(S){
+  const o=qpUI.open,dg=qpUI.odds[S],sg=qpUI.sign[S],lg=qpUI.legs[S],cur=dg?sg+dg:"";
+  return`<div class="qpk" data-s="${S}">
+  <div class="qpgrid">
+    <button class="qpb" data-qp="5"><b>Top 5</b><small>most likely to hit</small></button>
+    <button class="qpb" data-qp="10"><b>Top 10</b><small>most likely to hit</small></button>
+    <button class="qpb lottob" data-lotto><b>Lotto 5</b><small>about +200 a leg</small></button>
+    <button class="qpb${o?" on":""}" data-qpopen aria-expanded="${o}"><b>Target odds ${o?"▴":"▾"}</b><small>you set the payout</small></button>
+  </div>
+  <div class="qpodds"${o?"":" hidden"}>
+    <div class="qpchips">${QP_PRESETS.map(v=>`<button class="chip" aria-pressed="${cur===v}" data-qpset="${S}|${v}">${v}</button>`).join("")}</div>
+    <div class="qpinrow">
+      <div class="oddsfield"><button class="signb" data-qpsign="${S}" aria-label="Switch plus or minus odds">${sg==="+"?"+":"−"}</button>
+        <input id="qpOdds${S}" data-qpv="${S}" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="500" value="${esc(dg)}" aria-label="Target odds"></div>
+      <div class="stepper"><button data-qplegs="${S}|-1" aria-label="Fewer legs">−</button><span><small>Legs</small><b>${lg||"Auto"}</b></span><button data-qplegs="${S}|1" aria-label="More legs">+</button></div>
+    </div>
+    <button class="btn primary qpgo" data-qpgo="${S}">${qpGoText(S)}</button>
+    <p class="pm" style="margin:0">Pays within 99 of your odds. On Auto, the site uses however many legs give the best chance to hit (never more than 2 per +100).</p>
+  </div>
+  <label class="qpsrc"><span class="pm">Every leg bettable at</span><select data-qpsrc>${[["fd","FanDuel"],["ks","Kalshi"],["pm","Polymarket"],["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${l}</option>`).join("")}</select></label>
+  <p class="pm qpmsg" role="status"></p>
+</div>`}
+function qpGoText(S){const d=qpUI.odds[S];return d?`Build the most likely ${qpUI.sign[S]}${d} parlay`:"Pick or type odds"}
+function renderQP(){const ph=$("#qpPhone");if(ph)ph.innerHTML=qpPanel("P");if(location.hash==="#parlay")renderRoute()}
+function runOddsPick(scope){
+  if(scope==="h"){quickPickOdds($("#qpOdds")?.value,$("#qpLegs")?.value);return}
+  const d=qpUI.odds[scope];if(!d){qpMsg("Pick a preset or type the odds you want.");return}
+  quickPickOdds(qpUI.sign[scope]+d,qpUI.legs[scope]);
+}
+document.addEventListener("input",e=>{const S=e.target.dataset?.qpv;if(!S)return;
+  const v=e.target.value.replace(/[^0-9]/g,"");if(v!==e.target.value)e.target.value=v;qpUI.odds[S]=v;
+  const go=e.target.closest(".qpk")?.querySelector(".qpgo");if(go)go.textContent=qpGoText(S);
+  e.target.closest(".qpk")?.querySelectorAll("[data-qpset]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.qpset.split("|")[1]===qpUI.sign[S]+v))});
+document.addEventListener("keydown",e=>{const S=e.target.dataset?.qpv;if(S&&e.key==="Enter"){e.preventDefault();e.target.blur();runOddsPick(S)}});
+document.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;
+  if(t.dataset.qpopen!==undefined){qpUI.open=!qpUI.open;try{localStorage.setItem("pb-qpopen",qpUI.open?"1":"0")}catch(_){}renderQP();return}
+  if(t.dataset.qpset){const[S,v]=t.dataset.qpset.split("|");qpUI.sign[S]=v[0]==="-"?"-":"+";qpUI.odds[S]=v.replace(/[^0-9]/g,"");renderQP();return}
+  if(t.dataset.qpsign){const S=t.dataset.qpsign;qpUI.sign[S]=qpUI.sign[S]==="+"?"-":"+";renderQP();return}
+  if(t.dataset.qplegs){const[S,d]=t.dataset.qplegs.split("|");let n=parseInt(qpUI.legs[S],10);
+    n=isNaN(n)?(+d>0?2:NaN):n+(+d);if(n<2||isNaN(n))qpUI.legs[S]="";else qpUI.legs[S]=String(Math.min(25,n));renderQP();return}
+});
 
 /* ---------- pictures ---------- */
 function logo(abbr,sz=20){const t=D&&D.teams[abbr];return t&&t.logo?`<img class="logo" src="${esc(t.logo)}" width="${sz}" height="${sz}" alt="" loading="lazy">`:""}
@@ -1140,7 +1213,7 @@ document.addEventListener("change",e=>{const t=e.target;
   if(t.id==="activeSel"){active=+t.value;save();renderAll();return}
   if(["gameSel","minHit","side","onlyPriced"].includes(t.id))renderProps();
   if(["oGame","oStat","oMin"].includes(t.id)){oLimit=150;renderOdds()}
-  if(t.dataset.qpsrc!==undefined){qpSrc=t.value;try{localStorage.setItem("pb-qpsrc",qpSrc)}catch(_){}return}
+  if(t.dataset.qpsrc!==undefined){qpSrc=t.value;try{localStorage.setItem("pb-qpsrc",qpSrc)}catch(_){}document.querySelectorAll("[data-qpsrc]").forEach(x=>{if(x!==t)x.value=qpSrc});return}
 });
 document.addEventListener("input",e=>{if(e.target.dataset.stake!==undefined)setStake(e.target.value)});
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.dataset?.qpodds!==undefined){e.preventDefault();runOddsPick(e.target.dataset.qpodds)}});
@@ -1164,7 +1237,7 @@ function load(){
     $("#gameSel").innerHTML='<option value="">All games</option>'+gopts;$("#oGame").innerHTML='<option value="">All games</option>'+gopts;
     $("#gameSel").value=gv;$("#oGame").value=ov;
     if(firstLoad)$("#oStat").innerHTML+=STATS.map(([k,l])=>`<option value="${k}">${l}</option>`).join("");
-    if(firstLoad)showTab(curTab);
+    if(firstLoad){showTab(curTab);renderQP()}
     const y=window.scrollY;renderSources();renderAll();updateMeta();window.scrollTo(0,y);renderRoute();
     firstLoad=false;
   }).catch(err=>{if(firstLoad)$("#meta").textContent="Couldn't load the slate data. Reload the page to try again."});
