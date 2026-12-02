@@ -3,7 +3,7 @@
    - data.json (odds + stats): network first so prices are fresh; falls back to the last copy when offline.
    - Headshots, logos, fonts: cached after first view so scrolling doesn't re-download them. */
 const SHELL = 'swish-shell-v1', DATA = 'swish-data-v1', MEDIA = 'swish-media-v1';
-const SHELL_FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+const SHELL_FILES = ['./', './index.html', './sim.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
@@ -46,6 +46,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   if (url.origin === location.origin) {
     if (url.pathname.endsWith('/data.json')) { e.respondWith(networkFirst(req, DATA, new Request(new URL('data.json', self.registration.scope)), 5000)); return; }
+    if (url.pathname.endsWith('/backtest.json')) { e.respondWith(networkFirst(req, DATA, new Request(new URL('backtest.json', self.registration.scope)), 5000)); return; }
     if (req.mode === 'navigate') { e.respondWith(staleWhileRevalidate(req, SHELL, new Request(new URL('./', self.registration.scope)))); return; }
     e.respondWith(staleWhileRevalidate(req, SHELL));
     return;

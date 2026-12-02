@@ -450,6 +450,11 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
 .simc b{font:800 20px/1.15 var(--display)}
 .simc.edge-up b{color:var(--good)}.simc.edge-dn b{color:var(--bad)}
 .simhist{width:100%;height:auto;display:block}
+.relchart{width:100%;max-width:560px;height:auto;display:block}
+.relpt:hover circle:last-of-type{r:6}
+.rellegend{display:flex;gap:16px;font:600 12px var(--body);color:var(--muted);margin:0 0 4px}
+.rellegend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.reltable{margin-top:8px}.reltable summary{cursor:pointer;color:var(--muted);font-size:13px}
 .simscore{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;margin:8px 0 4px}
 .simscore .tm{display:flex;align-items:center;gap:8px;font:800 26px var(--display)}
 @media (max-width:700px){
@@ -609,6 +614,7 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
   <div>Recent hit rates describe the past, not the next game. Bet only what you can afford to lose. Problem gambling help: 1-800-GAMBLER.</div>
 </footer>
 
+<script src="sim.js"></script>
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -674,27 +680,11 @@ function modelProb(m){ // hit-rate model for a prop market
   if(m.type!=="prop"||!m.pid)return null;const p=D.players.find(x=>x.id===m.pid);if(!p||!p.log)return null;
   const h=hits(p,m.stat,m.line,10,m.side);return h.n?(h.h+1)/(h.n+2):null}
 
-/* ---------- simulation engine (v1) ----------
-   Plays each upcoming game SIM_N times.
-   - Team scoring is anchored to the books' total and spread (team averages when there are no lines).
-   - Minutes come from recent games; minutes of players ruled out go to their teammates.
-   - Per-minute rates blend recent form with the season; the opponent's defense-vs-stat adjusts boards, assists, threes.
-   - Shared draws (pace, team shooting night, blowouts that bench starters) and shot sharing between teammates
-     make legs from one game move together, so parlay chances are counted per simulated game, not multiplied. */
-const SIM_N=5000,SIM_ST=["pts","reb","ast","tpm","stl","blk"];
-let SIMC={};
-function rngOf(seed){let a=0;for(const c of String(seed))a=(Math.imul(a^c.charCodeAt(0),2654435761)>>>0);
-  return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
-function mkNorm(r){let sp=null;return()=>{if(sp!=null){const v=sp;sp=null;return v}let u,v,s;do{u=r()*2-1;v=r()*2-1;s=u*u+v*v}while(!s||s>=1);const k=Math.sqrt(-2*Math.log(s)/s);sp=v*k;return u*k}}
-function gammaDraw(k,r,nz){if(k<1)return gammaDraw(k+1,r,nz)*Math.pow(r(),1/k);
-  const d=k-1/3,c=1/Math.sqrt(9*d);for(;;){let x,v;do{x=nz();v=1+c*x}while(v<=0);v=v*v*v;const u=r();
-    if(u<1-0.0331*x*x*x*x||Math.log(u)<0.5*x*x+d*(1-v+Math.log(v)))return d*v}}
-function poisDraw(l,r,nz){if(!(l>0))return 0;if(l>20)return Math.max(0,Math.round(l+Math.sqrt(l)*nz()));
-  const L=Math.exp(-l);let k=0,p=1;do{k++;p*=r()}while(p>L);return k-1}
-// count with mean mu and variance phi*mu (negative binomial as a gamma-Poisson mix)
-function nbDraw(mu,phi,r,nz){if(!(mu>0))return 0;if(phi<=1.05)return poisDraw(mu,r,nz);return poisDraw(gammaDraw(mu/(phi-1),r,nz)*(phi-1),r,nz)}
-const isOutInj=i=>i&&/out|doubtful|suspen/i.test(i.status||"");
-
+/* ---------- simulation (the engine itself is in sim.js, shared with the nightly backtest) ----------
+   Each upcoming game is played SIM_N times, anchored to the books' total and spread. */
+const SIM_N=5000,SIM_ST=SwishSim.ST;
+let SIMC={},SIMCAL=null;   // SIMCAL: correction fitted by the backtest (backtest.json), applied to every simulated prop chance
+const isOutInj=SwishSim.isOutInj;
 function simCtx(g){
   const A=g.away.abbr,H=g.home.abbr,ta=D.teams[A]||{},th=D.teams[H]||{};
   const tot=mainLine(g.id,"total"),spA=mainLine(g.id,"spread",A);
@@ -703,99 +693,32 @@ function simCtx(g){
   if(margin==null||isNaN(margin)){margin=(((th.ppg||0)-(th.oppg||0))-((ta.ppg||0)-(ta.oppg||0)))/2+2.5;if(src[0]!=="t")src+=" (spread from team averages)"}
   return{A,H,total,margin,src,exp:{[H]:(total+margin)/2,[A]:(total-margin)/2}};
 }
-/* one team's rotation: expected minutes, per-minute rates and how streaky each stat is */
-function simTeam(team,opp,ctx){
-  const dv=D.teams[opp]?.dvp||{};
-  const roster=D.players.filter(p=>p.team===team&&p.log&&p.log.length);
-  const dates=[...new Set(roster.flatMap(p=>p.log.slice(0,12).map(g=>g.d)))].sort().reverse().slice(0,10);
-  const playedIn=(p,ds)=>ds.length?ds.filter(d=>p.log.some(g=>g.d===d&&g.min>0)).length/ds.length:0;
-  const ps=[];let freed=0;
-  for(const p of roster){
-    const L=p.log.filter(g=>g.min>0).slice(0,20);if(L.length<3)continue;
-    let ws=0,mw=0;L.slice(0,10).forEach((g,i)=>{const w=Math.pow(.85,i);ws+=w;mw+=w*g.min});
-    let mins=0.75*mw/ws+0.25*(+p.min||mw/ws);
-    const inj=injOf(p.name);
-    if(isOutInj(inj)){ // only minutes he'd actually been playing lately are "freed"
-      freed+=mins*playedIn(p,dates.slice(0,5));continue}
-    // how often he gets into games: deep bench guys sit some nights; anyone who played the last 3 is a regular
-    let avail=playedIn(p,dates);if(playedIn(p,dates.slice(0,3))===1)avail=1;
-    if(inj)avail*=0.9;
-    if(mins<6||avail<.3)continue;
-    const rate={},phi={},w=L.map((g,i)=>Math.pow(.93,i));
-    for(const s of SIM_ST){let a=0,b=0;L.forEach((g,i)=>{a+=w[i]*g[s];b+=w[i]*g.min});
-      const rec=b?a/b:0,sea=+p.min?(+p[s]||0)/p.min:rec;rate[s]=0.65*rec+0.35*sea;
-      let v=0,m=0;L.forEach(g=>{const e=rate[s]*g.min;v+=(g[s]-e)**2;m+=e});
-      phi[s]=Math.min(s==="pts"?6:3.5,Math.max(s==="pts"?1.6:1,m>0?v/m:1))}
-    ps.push({p,mins,avail,rate,phi,inj});
-  }
-  if(freed>0){const tot=ps.reduce((t,q)=>t+q.mins*q.avail,0);for(const q of ps)q.mins=Math.min(40,q.mins+0.8*freed*q.mins/tot)}
-  let sm=ps.reduce((t,q)=>t+q.mins*q.avail,0);if(sm>240)for(const q of ps)q.mins*=240/sm;sm=Math.min(240,sm);
-  const cover=sm/240,target=ctx.exp[team]*cover,S=ps.reduce((t,q)=>t+q.rate.pts*q.mins*q.avail,0);
-  const k=S>0?Math.max(.85,Math.min(1.18,target/S)):1;
-  for(const q of ps){q.rate.pts*=k;q.rate.tpm*=Math.sqrt(k)*(dv.tpm||1);q.rate.ast*=Math.sqrt(k)*(dv.ast||1);
-    q.rate.reb*=dv.reb||1;q.rate.stl*=dv.stl||1;q.rate.blk*=dv.blk||1}
-  return{ps,cover,k,freed};
-}
 function simGame(g){
   if(!g)return null;if(g.id in SIMC)return SIMC[g.id];
   if(g.state!=="pre")return SIMC[g.id]=null;
-  const ctx=simCtx(g),r=rngOf(g.id+"|"+D.generated),nz=mkNorm(r),N=SIM_N,TT=[ctx.A,ctx.H];
-  const T={[ctx.A]:simTeam(ctx.A,ctx.H,ctx),[ctx.H]:simTeam(ctx.H,ctx.A,ctx)};
-  const S={ctx,N,T,pl:{},score:{[ctx.A]:new Int16Array(N),[ctx.H]:new Int16Array(N)},cache:{}};
-  for(const t of TT)for(const q of T[t].ps)S.pl[q.p.id]={q,team:t,min:new Float32Array(N),...Object.fromEntries(SIM_ST.map(s=>[s,new Int16Array(N)]))};
-  for(let i=0;i<N;i++){
-    const pace=1+0.055*nz(),sh={[ctx.A]:1+0.035*nz(),[ctx.H]:1+0.035*nz()};
-    const latM=ctx.exp[ctx.H]*pace*sh[ctx.H]-ctx.exp[ctx.A]*pace*sh[ctx.A]+6*nz(),blow=Math.max(0,Math.abs(latM)-12);
-    for(const t of TT){let sumX=0,sumMu=0,mt=0,mExp=0;const tm=T[t],ms=[],oth=[];
-      for(const q of tm.ps){mExp+=q.mins*q.avail;
-        if(q.avail<1&&r()>q.avail){ms.push(0);continue}   // didn't get in tonight
-        let m=q.mins*(1+0.1*nz());
-        if(blow)m*=q.mins>=28?1-Math.min(.3,blow*.012):q.mins<20?1+Math.min(.5,blow*.025):1;
-        if(r()<0.015)m*=0.2+0.5*r();               // early exit: injury or foul trouble
-        m=Math.max(0,m);ms.push(m);mt+=m}
-      const mf=mt>0?mExp/mt:1;                      // a team only has 240 minutes: blowouts and exits move minutes, not add them
-      tm.ps.forEach((q,j)=>{const o=S.pl[q.p.id],m=Math.min(46,ms[j]*mf);o.min[i]=m;
-        for(const s of SIM_ST){if(s==="pts")continue;let mu=q.rate[s]*m*pace;if(s==="ast"||s==="tpm")mu*=sh[t];o[s][i]=nbDraw(mu,q.phi[s],r,nz)}
-        // points = threes + everything else, so a big shooting night shows up in both
-        const mu=Math.max(0,q.rate.pts-3*q.rate.tpm)*m*pace*sh[t],x=nbDraw(mu,q.phi.pts,r,nz);oth.push(x);sumX+=x;sumMu+=mu});
-      // teammates share shots: a team-wide hot or cold draw gets pulled back, so one guy's big night eats into the others'
-      tm.ps.forEach((q,j)=>{const o=S.pl[q.p.id];sumX+=3*o.tpm[i];sumMu+=3*q.rate.tpm*o.min[i]*pace*sh[t]});
-      const f=sumX>0?1.007*Math.pow(sumMu/sumX,0.6):1;let tot=0; // 1.007 undoes the small drag this pull-back adds on average
-      tm.ps.forEach((q,j)=>{const o=S.pl[q.p.id];o.pts[i]=Math.max(3*o.tpm[i],Math.round((3*o.tpm[i]+oth[j])*f));tot+=o.pts[i]});
-      S.score[t][i]=Math.max(60,Math.round(tot+ctx.exp[t]*(1-tm.cover)*pace*sh[t]+2*nz()));
-    }
-  }
-  return SIMC[g.id]=S;
+  const ctx=simCtx(g),ro=t=>D.players.filter(p=>p.team===t&&p.log&&p.log.length),dv=t=>D.teams[t]?.dvp||{};
+  return SIMC[g.id]=SwishSim.simulate(ctx,{[ctx.A]:ro(ctx.A),[ctx.H]:ro(ctx.H)},{[ctx.A]:dv(ctx.H),[ctx.H]:dv(ctx.A)},p=>injOf(p.name),g.id+"|"+D.generated,SIM_N);
 }
 const simOfGameId=id=>simGame(D.games.find(g=>g.id===id));
-function simArr(o,s){if(o[s])return o[s];const N=o.pts.length,a=new Int16Array(N);
-  for(let i=0;i<N;i++)a[i]=(s.includes("p")||s==="pra"?o.pts[i]:0)+(s==="pra"||s==="pr"||s==="ra"?o.reb[i]:0)+(s==="pra"||s==="pa"||s==="ra"?o.ast[i]:0);
-  return o[s]=a}
-/* a function i => did this bet win in simulated game i (null if the sim can't judge it) */
-function simHitFn(S,m){
-  if(!S||!m)return null;
-  if(m.type==="prop"){const o=S.pl[m.pid];if(!o)return null;const a=simArr(o,m.stat),ln=+m.line;return m.side==="under"?i=>a[i]<ln:i=>a[i]>ln}
-  const me=S.score[m.team],them=m.team&&S.score[m.team===S.ctx.A?S.ctx.H:S.ctx.A];
-  if(m.type==="ml"&&me)return i=>me[i]>them[i]||(me[i]===them[i]&&(i&1));
-  if(m.type==="spread"&&me)return i=>me[i]+(+m.line)>them[i];
-  if(m.type==="total"){const a=S.score[S.ctx.A],h=S.score[S.ctx.H],ln=+m.line;return m.side==="under"?i=>a[i]+h[i]<ln:i=>a[i]+h[i]>ln}
-  return null;
-}
-function simProb(m){if(!m)return null;const S=simOfGameId(m.game);if(!S)return null;
-  if(m.key&&m.key in S.cache)return S.cache[m.key];
+const simArr=SwishSim.simArr,simHitFn=SwishSim.hitFn,simDist=SwishSim.dist;
+const simCal=(stat,side,p)=>SwishSim.calibrate(SIMCAL,stat,side,p);
+/* simulated chance of a market, corrected by the backtest's calibration for props */
+function simRaw(m){if(!m)return null;const S=simOfGameId(m.game);if(!S)return null;
+  const k="raw|"+m.key;if(m.key&&k in S.cache)return S.cache[k];
   const f=simHitFn(S,m);let c=0;if(f)for(let i=0;i<S.N;i++)if(f(i))c++;
-  const p=f?c/S.N:null;if(m.key)S.cache[m.key]=p;return p}
-/* chance every leg hits: legs in one game are counted together, separate games multiply */
+  const p=f?c/S.N:null;if(m.key)S.cache[k]=p;return p}
+function simProb(m){const p=simRaw(m);return p!=null&&m.type==="prop"?simCal(m.stat,m.side,p):p}
+/* chance every leg hits: legs in one game are counted together, separate games multiply.
+   The calibration is applied as each leg's correction ratio, so the same-game correlation is kept. */
 function simJoint(ms){const byG={};for(const m of ms){if(!m)return null;(byG[m.game]=byG[m.game]||[]).push(m)}
   let p=1;for(const [gid,list] of Object.entries(byG)){const S=simOfGameId(gid);if(!S)return null;
     const fs=list.map(m=>simHitFn(S,m));if(fs.some(f=>!f))return null;let c=0;
-    for(let i=0;i<S.N;i++){let ok=true;for(const f of fs)if(!f(i)){ok=false;break}if(ok)c++}p*=c/S.N}
-  return p}
+    for(let i=0;i<S.N;i++){let ok=true;for(const f of fs)if(!f(i)){ok=false;break}if(ok)c++}p*=c/S.N;
+    for(const m of list){const r=simRaw(m),q=simProb(m);if(r>0&&q!=null)p*=q/r}}
+  return Math.min(1,p)}
 /* a player's simulated stat line for his next game */
 function simPlayer(p){const g=gameOf(p.team);if(!g||g.state!=="pre")return null;const S=simGame(g);const o=S&&S.pl[p.id];return o?{S,o,g}:null}
-function simDist(o,s){const a=Array.from(simArr(o,s)).sort((x,y)=>x-y),n=a.length,q=f=>a[Math.min(n-1,Math.floor(f*n))];
-  return{mean:a.reduce((t,x)=>t+x,0)/n,p10:q(.1),p25:q(.25),med:q(.5),p75:q(.75),p90:q(.9)}}
-function simLineProb(o,s,side,line){const a=simArr(o,s);let c=0;for(let i=0;i<a.length;i++)if(side==="under"?a[i]<line:a[i]>line)c++;return c/a.length}
+function simLineProb(o,s,side,line){return simCal(s,side,SwishSim.lineProb(o,s,side,line))}
 const pct1=p=>p==null?"–":p<0.001?"<0.1%":(p*100).toFixed(1)+"%";
 const fairAm=p=>p==null||p<=0||p>=1?"–":p>=.5?"-"+Math.round(100*p/(1-p)):"+"+Math.round(100*(1-p)/p);
 
@@ -1000,6 +923,7 @@ function parlayCard(p,i,r,pref){
       <div class="pfoot"><span>Best price per leg, mixed across sources: <b class="num">${r.mix?decToAm(r.mix):"–"}</b></span>
       <span>Chance all legs hit: ${r.simJ!=null?`<b class="num">${pct1(r.simJ)}</b> simulated${r.model!=null?` · ${pct1(r.model)} from last-10 hit rates`:""}`:`<b class="num">${r.model!=null?pct1(r.model):"–"}</b>`}${(r.simJ??r.model)!=null&&r.bestS?` · the price implies ${(100/r.per[r.bestS].dec).toFixed(1)}%`:""}</span>
       ${r.sgp&&r.simJ!=null&&r.simInd!=null&&Math.abs(r.simJ-r.simInd)>=0.001?`<span class="pm">Same-game legs move together: ${pct1(r.simJ)} counted in the same simulated games vs ${pct1(r.simInd)} if they were unrelated.</span>`:""}
+      ${r.simJ!=null?`<span class="pm"><a href="#model">How accurate is the sim?</a></span>`:""}
       ${p.asked&&p.legs.length<p.asked?`<span class="warnbox">Only ${p.legs.length} of ${p.asked} legs qualified at ${esc(p.src==="any"?"any source":srcName(p.src))}.</span>`:""}
       ${p.target!=null?`<span class="${p.hitTarget?"pill p-good":"warnbox"}">Target ${p.target>0?"+":""}${p.target} (±99): built at ${esc(p.got)}${p.hitTarget?"":", the closest the qualifying legs allowed"}</span>`:""}
       ${r.sgp?'<span class="warnbox">Same-game legs: books reprice these as a same-game parlay, usually shorter than shown.</span>':""}
@@ -1270,7 +1194,7 @@ function simSection(p,line,side,priceAm){
     ${edge!=null?card("Edge vs best price",`${edge>0?"+":""}${(edge*100).toFixed(1)}%`,`price ${fmtAm(priceAm)} implies ${Math.round(imp*100)}%`,edge>=.03?"edge-up":edge<=-.03?"edge-dn":""):""}
     ${card("Minutes",f1(mins),o.q.avail<1?`plays in ${Math.round(o.q.avail*100)}% of sims`:"projected")}</div>
     ${svg}
-    <p class="pm" style="margin:6px 0 0">Built from ${esc(C.src)} (${esc(C.A)} ${f1(C.exp[C.A])} – ${esc(C.H)} ${f1(C.exp[C.H])}), his minutes and per-minute production over the last 20 games blended with the season, and ${esc(opp)}'s defense against ${SL[s]==="3PM"?"threes":"this stat"}${S.T[o.team].freed>0?". Minutes of teammates ruled out are shared among the rotation":""}. A model, not a promise: an edge of a few points is within its error.</p></section>`;
+    <p class="pm" style="margin:6px 0 0">Built from ${esc(C.src)} (${esc(C.A)} ${f1(C.exp[C.A])} – ${esc(C.H)} ${f1(C.exp[C.H])}), his minutes and per-minute production over the last 20 games blended with the season, and ${esc(opp)}'s defense against ${SL[s]==="3PM"?"threes":"this stat"}${S.T[o.team].freed>0?". Minutes of teammates ruled out are shared among the rotation":""}. A model, not a promise: an edge of a few points is within its error. <a href="#model">How accurate is it?</a></p></section>`;
 }
 function gameSimSection(g){
   const S=simGame(g);if(!S)return"";const{A,H}=S.ctx,N=S.N,sa=S.score[A],sh=S.score[H];
@@ -1279,12 +1203,69 @@ function gameSimSection(g){
   const box=t=>{const rows=S.T[t].ps.map(q=>{const o=S.pl[q.p.id],mean=k=>{const x=o[k];let s=0;for(let i=0;i<N;i++)s+=x[i];return s/N};return{q,min:mean("min"),pts:mean("pts"),reb:mean("reb"),ast:mean("ast"),tpm:mean("tpm")}}).sort((a,b)=>b.min-a.min);
     return`<div class="boxw"><table class="mini"><thead><tr><th>${logo(t,18)} ${esc(t)} projected</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th></tr></thead><tbody>
     ${rows.map(r=>`<tr class="click" data-player="${esc(r.q.p.id)}"><td><span class="plink">${head(r.q.p,24)}<span class="pn">${esc(r.q.p.name)}</span></span>${r.q.inj?" "+injPill(r.q.inj):""}</td><td class="num">${f1(r.min)}</td><td class="num">${f1(r.pts)}</td><td class="num">${f1(r.reb)}</td><td class="num">${f1(r.ast)}</td><td class="num">${f1(r.tpm)}</td></tr>`).join("")}</tbody></table></div>`};
-  return`<section><div class="simhd"><h3>Simulation</h3><span class="pm">${N.toLocaleString()} simulated games · anchored to ${esc(S.ctx.src)}</span></div>
+  return`<section><div class="simhd"><h3>Simulation</h3><span class="pm">${N.toLocaleString()} simulated games · anchored to ${esc(S.ctx.src)} · <a href="#model">model check</a></span></div>
     <div class="simscore"><span class="tm">${logo(A,28)} ${esc(A)} <span class="num">${f1(ta/N)}</span></span><span class="pm">projected</span><span class="tm"><span class="num">${f1(th/N)}</span> ${esc(H)} ${logo(H,28)}</span></div>
     <div class="simgrid"><div class="simc"><span class="lbl">${esc(H)} wins</span><b class="num">${Math.round(hw/N*100)}%</b><span class="pm">${esc(A)} ${Math.round(100-hw/N*100)}%</span></div>
     ${spA?`<div class="simc"><span class="lbl">${esc(spA.label)} covers</span><b class="num">${Math.round(cov/N*100)}%</b></div>`:""}
     ${tot?`<div class="simc"><span class="lbl">Over ${tot.line}</span><b class="num">${Math.round(ov/N*100)}%</b><span class="pm">Under ${Math.round(100-ov/N*100)}%</span></div>`:""}</div>
     <div class="cols2">${box(A)}${box(H)}</div></section>`;
+}
+
+/* ---------- model check (#model): how the simulation did on finished games ---------- */
+let BT=null;
+function loadBacktest(){return fetch("backtest.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(b=>{
+  if(!b||!b.games)return;BT=b;SIMCAL=b.calibration||null;renderAll()}).catch(()=>{})}
+function runBacktestHere(){
+  const btn=$("#btRun");if(btn){btn.disabled=true;btn.textContent="Replaying games…"}
+  setTimeout(()=>{try{const b=SwishSim.backtest(D,{N:2000});if(b.games){BT=b;SIMCAL=b.calibration;BT.local=true}}catch(e){console.error(e)}renderAll();renderRoute()},30)}
+const mdDay=d=>d?new Date(+d.slice(0,4),+d.slice(4,6)-1,+d.slice(6,8)).toLocaleDateString([], {month:"short",day:"numeric"}):"";
+/* reliability chart: predicted chance (x) vs how often it actually hit (y); on the diagonal = honest */
+function relChart(series){
+  const W=520,H=320,L=44,R=14,T=14,B=40,x=v=>L+v*(W-L-R),y=v=>H-B-v*(H-T-B);
+  let o=`<svg class="relchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Predicted chance against actual hit rate">`;
+  for(let v=0;v<=1.001;v+=.2){o+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end" font-size="10" fill="var(--muted)">${Math.round(v*100)}%</text>
+    <text x="${x(v)}" y="${H-B+16}" text-anchor="middle" font-size="10" fill="var(--muted)">${Math.round(v*100)}%</text>`}
+  o+=`<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle" font-size="11" fill="var(--muted)">Chance given before the game</text>
+    <text transform="translate(12 ${(T+H-B)/2}) rotate(-90)" text-anchor="middle" font-size="11" fill="var(--muted)">How often it hit</text>
+    <line x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(1)}" stroke="var(--fg)" stroke-dasharray="4 4" opacity=".45"/><text x="${x(.97)}" y="${y(.97)+14}" text-anchor="end" font-size="10" fill="var(--muted)">perfectly honest</text>`;
+  for(const s of series){const pts=s.b.filter(b=>b.n>=15);
+    o+=`<polyline fill="none" stroke="${s.c}" stroke-width="2" points="${pts.map(b=>x(b.pred)+","+y(b.actual)).join(" ")}"/>`;
+    o+=pts.map(b=>`<g class="relpt"><circle cx="${x(b.pred)}" cy="${y(b.actual)}" r="11" fill="transparent"/><circle cx="${x(b.pred)}" cy="${y(b.actual)}" r="4.5" fill="${s.c}" stroke="var(--surface)" stroke-width="2"/><title>${s.name}: said ${Math.round(b.pred*100)}%, hit ${Math.round(b.actual*100)}% (${b.n} lines)</title></g>`).join("")}
+  return o+"</svg>";
+}
+function modelView(){
+  const intro=`<div class="hero"><div style="min-width:0"><div class="big" id="mtitle">Model check</div>
+    <div class="facts"><span>Every simulated chance on the site, tested on games that already happened.</span></div></div></div>`;
+  const runBtn=`<button class="btn" id="btRun" data-btrun>${BT?"Re-run":"Run it"} in this browser</button>`;
+  if(!BT||!BT.games)return intro+`<section><p>The check runs after each data update and hasn't published results yet.</p>${D.recent&&D.recent.length?`<p class="pm">You can run it here now: it replays ${D.recent.length} finished games and takes a few seconds.</p>${runBtn}`:""}</section>`;
+  const o=BT.overall,c=o.cal.brier,l=o.l10.brier,better=(l-c)/l;
+  const card=(lbl,v,sub,cls="")=>`<div class="simc ${cls}"><span class="lbl">${lbl}</span><b class="num">${v}</b>${sub?`<span class="pm">${sub}</span>`:""}</div>`;
+  const conf=BT.confident||{};
+  const SN={pts:"Points",reb:"Rebounds",ast:"Assists",tpm:"3-pointers",pra:"Pts+Reb+Ast"};
+  const gl=BT.gameLines||{};
+  const bt=(b,k)=>{const r=b.find(x=>x.lo===k);return r?`${Math.round(r.actual*100)}% <span class="pm">(${r.n})</span>`:"–"};
+  return intro+`<section><div class="simhd"><h3>Scorecard</h3><span class="pm">${BT.games} games · ${mdDay(BT.days?.[0])} – ${mdDay(BT.days?.[1])} · ${BT.props.toLocaleString()} player lines${BT.local?" · run in this browser":""}</span></div>
+    <p class="pm" style="margin:4px 0 0">Each line was judged against what really happened. The score is the average squared miss (Brier score): lower is better, and calling every line 50/50 scores 0.250.</p>
+    <div class="simgrid">${card("Sim (what the site shows)",c.toFixed(3),`${better>0?Math.round(better*100)+"% better":Math.round(-better*100)+"% worse"} than last-10 hit rates`,better>0.01?"edge-up":better<-0.01?"edge-dn":"")}
+      ${card("Sim before correction",o.sim.brier.toFixed(3),"raw simulation")}${card("Last-10 hit rate",l.toFixed(3),"how often he cleared it lately")}${card("Coin flip","0.250","50/50 on everything")}</div></section>
+  <section><h3>When it says 70%, does it hit 70%?</h3><p class="pm" style="margin:4px 0 8px">Lines grouped by the chance given before the game. Points on the dashed line mean the chance was honest; below it means it was too confident.</p>
+    <div class="rellegend"><span><i style="background:var(--accent)"></i>Sim</span><span><i style="background:var(--muted)"></i>Last-10 hit rate</span></div>
+    ${relChart([{name:"Last-10 hit rate",c:"var(--muted)",b:BT.buckets.l10},{name:"Sim",c:"var(--accent)",b:BT.buckets.cal}])}
+    <details class="reltable"><summary>Show as a table</summary><div class="boxw"><table class="mini"><thead><tr><th>Chance given</th><th>Sim hit</th><th>Sim before correction</th><th>Last-10 hit</th></tr></thead><tbody>
+    ${[0,.1,.2,.3,.4,.5,.6,.7,.8,.9].map(k=>`<tr><td>${Math.round(k*100)}–${Math.round(k*100)+10}%</td><td>${bt(BT.buckets.cal,k)}</td><td>${bt(BT.buckets.sim,k)}</td><td>${bt(BT.buckets.l10,k)}</td></tr>`).join("")}</tbody></table></div></details></section>
+  <section><h3>Confident calls</h3><p class="pm" style="margin:4px 0 0">Lines where the sim leaned hard one way (over or under), and how often that side won.</p>
+    <div class="simgrid">${["60","70","80"].filter(k=>conf[k]).map(k=>card(`Sim ${k}%+ either way`,Math.round(conf[k].right*100)+"%",`${conf[k].n.toLocaleString()} lines`)).join("")}</div></section>
+  <section><h3>By stat</h3><div class="boxw" style="margin-top:8px"><table class="mini"><thead><tr><th>Stat</th><th>Lines</th><th>Went over</th><th>Sim</th><th>Last-10</th></tr></thead><tbody>
+    ${Object.entries(BT.byStat||{}).map(([k,v])=>`<tr><td>${SN[k]||k}</td><td class="num">${v.n.toLocaleString()}</td><td class="num">${Math.round(v.hitRate*100)}%</td><td class="num ${v.cal.brier<v.l10.brier?"delta-up":""}">${v.cal.brier.toFixed(3)}</td><td class="num">${v.l10.brier.toFixed(3)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="pm" style="margin:6px 0 0">Brier scores, lower is better. Green where the sim beat last-10 hit rates.</p></section>
+  ${gl.cover||gl.over?`<section><h3>Game lines</h3><p class="pm" style="margin:4px 0 0">The sim starts from the closing spread and total, so it should land near a coin flip here. Close to 0.250 means it isn't adding noise.</p>
+    <div class="simgrid">${gl.cover?card("Spread",gl.cover.brier.toFixed(3),`${gl.cover.n} games`):""}${gl.over?card("Total",gl.over.brier.toFixed(3),`${gl.over.n} games`):""}</div></section>`:""}
+  <section><h3>How it's tested</h3><ul class="pm" style="margin:6px 0 0;padding-left:18px;line-height:1.6">
+    <li>Each finished game is replayed with only the game logs from before that day, starting from DraftKings' closing total and spread.</li>
+    <li>Prop lines are set the way books set them: near the player's recent average, plus one line on each side.</li>
+    <li>Players who didn't play are treated as ruled out, standing in for the pregame injury report. Team defense numbers use the season so far, so the replay knows a little more than it would have that morning.</li>
+    <li>The correction is fitted on these same games and gets refitted every update as new games finish.</li></ul>
+    <div style="margin-top:12px">${runBtn}</div></section>`;
 }
 
 function playerView(p){
@@ -1454,6 +1435,7 @@ function renderRoute(){
   if(kind==="game"){const g=D.games.find(x=>x.id===id);if(g)html=gameView(g)}
   if(kind==="parlay")html=builderView();
   if(kind==="team")html=teamView(id);
+  if(kind==="model")html=modelView();
   const m=$("#modal");
   if(html==null){if(!m.hidden){m.hidden=true;document.body.style.overflow=""}return}
   const same=!m.hidden&&renderRoute.last===h,keep=same?m.scrollTop:0;renderRoute.last=h;  // new page starts at the top
@@ -1527,6 +1509,7 @@ document.addEventListener("click",e=>{
   if(t.dataset.mline){setMLine(+t.dataset.mline);return}
   if(t.dataset.mstep){const sel=$("#mLineSel");if(sel){const i=Math.min(sel.options.length-1,Math.max(0,sel.selectedIndex+ +t.dataset.mstep));setMLine(+sel.options[i].value)}return}
   if(t.id==="dockTog"){openRoute("parlay");return}
+  if(t.dataset.btrun!==undefined){runBacktestHere();return}
   if(t.id==="newP3"){newParlay();return}
   if(t.dataset.day){slateDay=t.dataset.day;renderTab("slate");return}
   if(t.dataset.qp){quickPick(+t.dataset.qp);return}
@@ -1577,6 +1560,7 @@ function load(){
     if(firstLoad)$("#oStat").innerHTML+=STATS.map(([k,l])=>`<option value="${k}">${l}</option>`).join("");
     if(!slateDay||!(d.days||[]).includes(slateDay))slateDay=defaultDay();
     if(firstLoad){showTab(curTab);renderQP()}
+    loadBacktest();
     const y=window.scrollY;renderSources();renderAll();updateMeta();window.scrollTo(0,y);renderRoute();
     firstLoad=false;
   }).catch(err=>{if(firstLoad)$("#meta").textContent="Couldn't load the slate data. Reload the page to try again."});

@@ -20,7 +20,17 @@ The site plays each upcoming game 5,000 times in your browser (the `simulation e
 - Per-minute production blends the last 20 games with the season. The opponent's defense against each stat (`dvp` in `data.json`, built by `build_data.py`) adjusts rebounds, assists, threes, steals and blocks.
 - Pace, team shooting nights and shot sharing between teammates are drawn once per simulated game. Legs from the same game therefore move together, and a parlay's chance is counted in the same simulated games instead of multiplying each leg's chance.
 
-It powers the **Sim** chances on player pages, game pages and parlays, the projected box scores, and the quick-pick rankings.
+It powers the **Sim** chances on player pages, game pages and parlays, the projected box scores, and the quick-pick rankings. The engine lives in `site/sim.js`.
+
+### Model check
+
+Every update, `scripts/backtest.js` (Node, run by the workflow) replays the last 14 days of finished games:
+
+- Each game is replayed with only the game logs from before that day, starting from DraftKings' closing total and spread (`recent` in `data.json`).
+- Each player line is scored against what actually happened, and compared with the last-10 hit rate.
+- It writes `site/backtest.json`. That file holds the results shown at `#model` on the site and a small per-stat correction the site applies to every simulated chance.
+
+No Node on your PC? Open the site's Model check page and press **Run it in this browser**.
 
 ## Project layout
 
@@ -29,6 +39,8 @@ site/index.html                     the whole website (one file)
 site/data.json                      generated data the page loads
 scripts/build_data.py               step 1: ESPN games, stats, injuries, DK lines
 scripts/build_odds.py               step 2: FanDuel, Polymarket, Kalshi prices
+scripts/backtest.js                 step 3: model check, writes site/backtest.json
+site/sim.js                         the simulation engine (site + model check)
 .github/workflows/update-odds.yml   rebuilds and republishes every 10 minutes
 run_local.bat                       run it on your own PC with live updates
 ```

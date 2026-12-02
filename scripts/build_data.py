@@ -70,6 +70,38 @@ for e in today['events']:
     games.append(g); playing |= {g['away']['abbr'], g['home']['abbr']}
 games.sort(key=lambda g: g['date'])
 
+# --- Finished games from the last couple of weeks with final scores and DraftKings closing lines.
+# The site's model check replays these to see how well the simulation would have done.
+BACK_DAYS = int(os.environ.get('BACKTEST_DAYS', '14'))
+prev_recent = {}
+try: prev_recent = {g['id']: g for g in json.load(open(OUT, encoding='utf-8')).get('recent', [])}
+except Exception: pass
+if not prev_recent and os.environ.get('PREV_DATA_URL'):  # in GitHub Actions: the copy currently published
+    try: prev_recent = {g['id']: g for g in get(os.environ['PREV_DATA_URL']).get('recent', [])}
+    except Exception as ex: print('previous data not available:', ex)
+def past_events(d):
+    try: return get(f'{ESPN}/site/v2/sports/basketball/nba/scoreboard?dates={d}').get('events', [])
+    except Exception: return []
+past_days = [(d0 - datetime.timedelta(days=i)).strftime('%Y%m%d') for i in range(1, BACK_DAYS + 1)]
+with cf.ThreadPoolExecutor(8) as ex:
+    past = [e for evs in ex.map(past_events, past_days) for e in evs] + [e for e in today['events']]
+def closing(e):
+    g = prev_recent.get(e['id'])
+    if g and g.get('total') is not None: return g
+    c = e['competitions'][0]; t = {x['homeAway']: x for x in c['competitors']}
+    g = {'id': e['id'], 'day': et_day(e['date']), 'away': t['away']['team']['abbreviation'], 'home': t['home']['team']['abbreviation'],
+         'as': int(t['away'].get('score') or 0), 'hs': int(t['home'].get('score') or 0), 'total': None, 'spreadHome': None}
+    try:
+        pc = next((x for x in get(f'{ESPN}/site/v2/sports/basketball/nba/summary?event={e["id"]}').get('pickcenter', []) if x.get('overUnder') is not None), None)
+        if pc: g['total'] = pc.get('overUnder'); g['spreadHome'] = pc.get('spread')
+    except Exception: pass
+    return g
+done_ev = [e for e in past if ((e.get('status') or {}).get('type') or {}).get('state') == 'post']
+with cf.ThreadPoolExecutor(10) as ex:
+    recent = [g for g in ex.map(closing, done_ev) if g['as'] and g['hs']]
+recent.sort(key=lambda g: g['day'])
+print(len(recent), 'recent finished games,', sum(g['total'] is not None for g in recent), 'with closing lines')
+
 # --- Standings / team ratings
 st = load('standings.json'); teams = {}
 for conf in st['children']:
@@ -188,6 +220,6 @@ for s in DVP_STATS:  # re-centre so the league average is exactly 1
 
 data = {'generated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), 'slateDate': day, 'days': days,
         'source': 'ESPN public data; odds from ' + ((games[0].get('odds') or {}).get('book') or 'n/a' if games else 'n/a'),
-        'games': games, 'teams': teams, 'injuries': [i for i in injuries if i['team'] in playing] or injuries, 'players': players}
+        'games': games, 'recent': recent, 'teams': teams, 'injuries': [i for i in injuries if i['team'] in playing] or injuries, 'players': players}
 json.dump(data, open(OUT, 'w', encoding='utf-8'), separators=(',', ':'))
 print(len(games), 'games', len(players), 'players', len(logs), 'logs', len(data['injuries']), 'injuries', os.path.getsize(OUT))

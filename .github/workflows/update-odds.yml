@@ -30,6 +30,9 @@ jobs:
           python-version: "3.12"
       - name: Stats, injuries and DraftKings lines (ESPN)
         run: python scripts/build_data.py site/data.json
+        env:
+          # the published copy, so closing lines of finished games aren't re-downloaded every run
+          PREV_DATA_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data.json
       - name: FanDuel, Polymarket, Kalshi + SportsGameOdds books
         run: python scripts/build_odds.py site/data.json
         env:
@@ -37,6 +40,9 @@ jobs:
           SGO_API_KEY: ${{ secrets.SGO_API_KEY }}
           # last SportsGameOdds pull, published with the site, so runs between pulls can reuse it
           SGO_CACHE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/sgo.json
+      - name: Model check (replay the last two weeks with the simulation)
+        run: node scripts/backtest.js site/data.json site/backtest.json
+        continue-on-error: true   # if it fails, the site keeps working with the uncorrected simulation
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
