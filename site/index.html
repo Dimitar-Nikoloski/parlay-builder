@@ -189,6 +189,9 @@ section+section{margin-top:28px}
 .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:12px}
 .ctl{display:flex;flex-direction:column;gap:4px}
 select,input[type=text],input[type=number],input[type=search]{font:500 13px var(--body);background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.byo{border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 14px;background:var(--surface)}
+.byo h3{margin:0}
+.byo input[type=text]{width:100%}
 .seg{display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{font:600 12px var(--body);background:var(--surface);color:var(--fg);border:0;border-right:1px solid var(--line);padding:8px 11px;cursor:pointer}
 .seg button:last-child{border-right:0}
@@ -596,6 +599,7 @@ nav .ti{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke
       <div class="ctl"><label class="lbl" for="stake">Stake per parlay ($)</label><input type="number" id="stake" data-stake value="10" min="0" step="1"></div>
       <button class="btn primary" id="newP2">+ New parlay</button><button class="btn delall" data-delall>Delete all parlays</button>
     </div>
+    <div id="byoTab"></div>
     <div class="cmp" id="cmp"></div>
     <div class="plist" id="plist"></div>
   </div>
@@ -764,7 +768,14 @@ function legInfo(l){
   const tip=gid=>{const g=D.games.find(x=>x.id===gid);return g?" · "+fmtTime(g.date):""};
   if(m)return{label:m.label,sub:(m.sub||"")+tip(m.game),prices:m.prices,game:m.game,prob:modelProb(m),sim:simProb(m),manual:false,pid:m.pid,m};
   if(l.odds==null)return{label:l.label||"Leg no longer listed",sub:(l.sub?l.sub+" · ":"")+"game started or finished",prices:{},game:null,prob:null,manual:false,expired:true};
-  return{label:l.label,sub:(l.sub||"")+tip(l.game),prices:{},game:l.game,prob:l.prob??null,manual:true,odds:l.odds};
+  const cm=customMarket(l.key);
+  return{label:l.label,sub:(l.sub||"")+tip(l.game),prices:{},game:l.game,prob:l.prob??null,manual:true,odds:l.odds,sim:cm?simProb(cm):null,pid:cm?.pid,m:cm};
+}
+/* a prop line nobody posted (your own line): a market the sim can judge, from its key prop|name|stat|side|line */
+function customMarket(key){
+  const k=String(key||"").split("|");if(k[0]!=="prop"||k.length!==5)return null;
+  const p=D.players.find(x=>normName(x.name)===k[1]);const g=p&&gameOf(p.team);if(!g||g.state!=="pre")return null;
+  return{key,type:"prop",game:g.id,pid:p.id,player:p.name,team:p.team,stat:k[2],side:k[3],line:+k[4],prices:{},label:`${p.name} ${k[3]==="under"?"Under":"Over"} ${+k[4]} ${SL[k[2]]}`};
 }
 function priceBtn(m,s){const v=m?.prices[s];if(v==null)return`<span class="na">–</span>`;
   const b=best(m)===s&&Object.keys(m.prices).length>1;
@@ -921,6 +932,7 @@ function renderSlip(){
     <span class="pm">${b?`Best at ${esc(srcName(b))} · $${(r.stake*r.per[b].dec).toFixed(2)} payout`:"No single source has every leg"}</span>
     <span class="pm">${r.simJ!=null?`Sim hit chance ${pct1(r.simJ)}`:r.model!=null?`L10 hit chance ${pct1(r.model)}`:""}</span></div>`}).join(""):"";
   $("#plist").innerHTML=parlays.map((p,i)=>parlayCard(p,i,pr[i],"")).join("");
+  const bt=$("#byoTab");if(bt&&!bt.contains(document.activeElement))bt.innerHTML=byoPanel("T");   // don't wipe it mid-typing
 }
 function parlayCard(p,i,r,pref){
     const top=`<div class="phead"><input type="text" id="${pref}pname-${i}" data-pname="${i}" value="${esc(p.name)}" aria-label="Parlay name">
@@ -938,7 +950,7 @@ function parlayCard(p,i,r,pref){
     return`<div class="pcard ${i===active?"active":""}">${top}<div style="overflow-x:auto"><table class="ptable"><thead><tr><th>Leg</th><th>Hit chance</th>${SRC.map(s=>`<th>${esc(srcName(s))}</th>`).join("")}<th></th></tr></thead>
       <tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>
       <div class="pfoot"><span>Best price per leg, mixed across sources: <b class="num">${r.mix?decToAm(r.mix):"–"}</b></span>
-      <span>Chance all legs hit: ${r.simJ!=null?`<b class="num">${pct1(r.simJ)}</b> simulated${r.model!=null?` · ${pct1(r.model)} from last-10 hit rates`:""}`:`<b class="num">${r.model!=null?pct1(r.model):"–"}</b>`}${(r.simJ??r.model)!=null&&r.bestS?` · the price implies ${(100/r.per[r.bestS].dec).toFixed(1)}%`:""}</span>
+      <span>Chance all legs hit: ${r.simJ!=null?`<b class="num">${pct1(r.simJ)}</b> simulated (fair odds <b class="num">${fairAm(r.simJ)}</b>)${r.model!=null?` · ${pct1(r.model)} from last-10 hit rates`:""}`:`<b class="num">${r.model!=null?pct1(r.model):"–"}</b>`}${(r.simJ??r.model)!=null&&r.bestS?` · the price implies ${(100/r.per[r.bestS].dec).toFixed(1)}%`:""}</span>
       ${r.sgp&&r.simJ!=null&&r.simInd!=null&&Math.abs(r.simJ-r.simInd)>=0.001?`<span class="pm">Same-game legs move together: ${pct1(r.simJ)} counted in the same simulated games vs ${pct1(r.simInd)} if they were unrelated.</span>`:""}
       ${r.simJ!=null?`<span class="pm"><a href="#model">How accurate is the sim?</a></span>`:""}
       ${p.asked&&p.legs.length<p.asked?`<span class="warnbox">Only ${p.legs.length} of ${p.asked} legs qualified at ${esc(p.src==="any"?"any source":srcName(p.src))}.</span>`:""}
@@ -965,6 +977,7 @@ function builderView(){
   return`<div class="hero"><div><div class="big" id="mtitle">Parlay builder</div><div class="facts"><span>Picks you tap anywhere on the site land in the parlay marked <b>Adding here</b>.</span></div></div></div>
   <section class="qpbox"><div><h3>Quick pick</h3><p class="pm" style="margin:4px 0 0">The site picks the props with the highest simulated chance to hit for the day you're viewing on the Slate, alt lines included.</p></div>
     ${qpPanel("M")}</section>
+  ${byoPanel("M")}
   <section><div class="controls" style="margin:0 0 10px"><div class="ctl" style="min-width:0;flex:1 1 100%"><span class="lbl">Your parlays</span><div class="chips pchips">${parlays.map((p,i)=>`<span class="pchip"><button class="chip" aria-pressed="${i===active}" data-activate="${i}">${esc(p.name)} · ${p.legs.length}${pr[i].bestS?` · ${decToAm(pr[i].per[pr[i].bestS].dec)}`:""}</button><button class="pchipx" data-delp="${i}" aria-label="Delete ${esc(p.name)}" title="Delete this parlay">×</button></span>`).join("")}<button class="chip" id="newP3">+ New parlay</button>${parlays.length>1||pl.legs.length?`<button class="chip delall" data-delall>Clear all ${parlays.length}</button>`:""}</div></div>
     <div class="ctl"><label class="lbl" for="stakeM">Stake ($)</label><input type="number" id="stakeM" data-stake min="0" step="1" value="${stakeAmt}" style="width:100px"></div></div>
     ${parlayCard(pl,active,r,"m-")}</section>`;
@@ -1187,6 +1200,55 @@ function qpPanel(S){
   <label class="qpsrc"><span class="pm">Every leg bettable at</span><select data-qpsrc>${[...SRC.map(k=>[k,srcName(k)]),["any","Any source"]].map(([k,l])=>`<option value="${k}" ${k===qpSrc?"selected":""}>${esc(l)}</option>`).join("")}</select></label>
   <p class="pm qpmsg" role="status"></p>
 </div>`}
+/* ---------- build your own leg (Parlays tab + builder): any player, stat, side and line, with the sim's chance ---------- */
+const byo={pid:null,name:"",stat:"pts",side:"over",line:""};
+const byoPlayers=()=>D.players.filter(p=>p.log&&p.log.length&&gameOf(p.team)?.state==="pre").sort((a,b)=>a.name.localeCompare(b.name));
+function byoLeg(){const p=byo.pid&&D.players.find(x=>x.id===byo.pid);if(!p)return null;
+  const line=byo.line!==""&&!isNaN(+byo.line)?+byo.line:lineFor(p,byo.stat),key=propKey(p,byo.stat,byo.side,line);
+  return{p,line,key,m:MK[key]||customMarket(key),posted:!!MK[key]}}
+function byoPreview(){
+  const L=byoLeg();if(!L)return byo.name?"No player with an upcoming game matches that name.":"Pick a player to see the simulated chance.";
+  if(!L.m)return`${esc(L.p.name)} has no upcoming game to simulate.`;
+  const s=simProb(L.m),b=L.posted?best(L.m):null,h=hits(L.p,byo.stat,L.line,10,byo.side);
+  return`<b>${esc(L.m.label)}</b> · ${s!=null?`<span class="hr ${hrCls(s)}">Sim ${pct1(s)}</span> · fair odds <b class="num">${fairAm(s)}</b>`:"sim unavailable"} · L10 ${h.h}/${h.n}`+
+    (b?` · best price <b class="num">${fmtAm(L.m.prices[b])}</b> at ${esc(srcName(b))}`:" · not posted at any book: type your book's odds on the leg once it's added");
+}
+function byoPanel(S){
+  const p=byo.pid&&D.players.find(x=>x.id===byo.pid),ln=byo.line!==""?byo.line:(p?lineFor(p,byo.stat):"");
+  return`<section class="byo" data-s="${S}"><h3>Build your own leg</h3>
+  <p class="pm" style="margin:4px 0 10px">Any player, stat and line, posted or not. The sim's chance and fair odds update as you type; the parlay's chance counts legs from the same game together.</p>
+  <datalist id="byoList${S}">${byoPlayers().map(x=>`<option value="${esc(x.name)}">${esc(x.team)}</option>`).join("")}</datalist>
+  <div class="controls" style="margin:0 0 8px;align-items:flex-end">
+    <div class="ctl" style="flex:1 1 200px"><label class="lbl" for="byoP${S}">Player</label><input id="byoP${S}" data-byo="name" list="byoList${S}" type="text" autocomplete="off" placeholder="Start typing a name" value="${esc(byo.name)}"></div>
+    <div class="ctl"><label class="lbl" for="byoS${S}">Stat</label><select id="byoS${S}" data-byo="stat">${STATS.map(([k,l])=>`<option value="${k}" ${k===byo.stat?"selected":""}>${l}</option>`).join("")}</select></div>
+    <div class="ctl"><span class="lbl">Side</span><div class="seg">${["over","under"].map(sd=>`<button aria-pressed="${byo.side===sd}" data-byoside="${sd}">${sd==="over"?"Over":"Under"}</button>`).join("")}</div></div>
+    <div class="ctl"><label class="lbl" for="byoL${S}">Line</label><input id="byoL${S}" data-byo="line" type="number" inputmode="decimal" step="0.5" min="0" value="${esc(String(ln))}" style="width:90px"></div>
+    <button class="btn primary" data-byoadd>Add to ${esc(P().name)}</button>
+  </div><p class="pm byoprev" role="status">${byoPreview()}</p></section>`;
+}
+function byoRefresh(keepFocus){
+  document.querySelectorAll(".byo").forEach(el=>{
+    if(keepFocus){el.querySelector(".byoprev").innerHTML=byoPreview();
+      const L=byoLeg(),li=el.querySelector('[data-byo="line"]');if(li&&li!==document.activeElement&&byo.line===""&&L)li.value=L.line;return}
+    el.outerHTML=byoPanel(el.dataset.s)});
+}
+document.addEventListener("input",e=>{const f=e.target.dataset?.byo;if(!f)return;
+  if(f==="name"){byo.name=e.target.value;const n=normName(byo.name),p=byoPlayers().find(x=>normName(x.name)===n);
+    if((p?.id||null)!==byo.pid){byo.pid=p?.id||null;byo.line=""}}
+  else if(f==="stat"){byo.stat=e.target.value;byo.line=""}
+  else byo.line=e.target.value;
+  byoRefresh(true)});
+document.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;
+  if(t.dataset.byoside){byo.side=t.dataset.byoside;byoRefresh(false);return}
+  if(t.dataset.byoadd===undefined)return;
+  const L=byoLeg(),msg=txt=>document.querySelectorAll(".byoprev").forEach(el=>el.textContent=txt);
+  if(!L){msg("Pick a player first.");return}
+  if(!L.m){msg(`${L.p.name} has no upcoming game.`);return}
+  if(inActive(L.key)){msg("That leg is already in this parlay.");return}
+  if(L.posted)toggleKey(L.key);
+  else{const h=hits(L.p,byo.stat,L.line,10,byo.side);
+    toggleKey(L.key,{key:L.key,label:L.m.label,sub:`${L.p.team} · not posted, enter your odds`,odds:"-110",game:L.m.game,prob:h.n?(h.h+1)/(h.n+2):null})}
+});
 function qpGoText(S){const d=qpUI.odds[S];return d?`Build the most likely ${qpUI.sign[S]}${d} parlay`:"Pick or type odds"}
 function renderQP(){const ph=$("#qpPhone");if(ph)ph.innerHTML=qpPanel("P");if(location.hash==="#parlay")renderRoute()}
 function runOddsPick(scope){
